@@ -441,3 +441,75 @@ odoo-bin shell -c odoo.conf -d <db_salinan> --no-http < vif_sales_incentive/docs
 5. **Batas waktu request Odoo Online.** Calculate berjalan dalam satu klik (satu request). Untuk volume sekarang (41 transaksi/bulan) sangat cepat. Jika nanti ribuan baris per bulan dan muncul timeout, pecah perhitungan menjadi per branch, atau jalankan lewat **Scheduled Action** (limit waktunya lebih panjang).
 6. **Tidak ada chatter/tracking.** Aktifkan lewat Studio (*Chatter*) jika perlu riwayat perubahan target.
 7. **Refund Policy** tetap hanya tabel referensi, sama seperti di modul Python.
+
+---
+
+## 15. Riwayat Jabatan (Promosi / Demosi di Tengah Bulan)
+
+FTE seseorang tidak lagi diambil dari satu jabatan untuk satu bulan penuh. Sistem membaca **Designation History** dan menghitung FTE rata-rata tertimbang hari kerja di periode itu.
+
+Contoh: Team (FTE 1,0) sampai 14 Agustus dan Lead (FTE 1,5) mulai 15 Agustus. FTE Agustus = (14 × 1,0 + 17 × 1,5) / 31 = **1,274**. Juli tetap 1,0 dan September tetap 1,5.
+
+### 15.1 Yang ditambahkan
+
+| Jenis | Nama | File |
+|---|---|---|
+| Model | `x_incentive_designation_history` (Has Mail Thread dicentang) | [FIELDS.md](FIELDS.md) bagian 4 |
+| Field di Employee | `x_incentive_history_ids` (One2many) | [FIELDS.md](FIELDS.md) |
+| Compute | `x_name` riwayat | `compute/c_history_name.py` |
+| Automation Rule | `VIF: Check Designation History` | `automations/au_check_designation_history.py` |
+| Server Action | `VIF: Backfill Designation History` (model Employee) | `actions/sa_history_backfill.py` |
+| Server Action | `VIF: Sync Current Designation` | `actions/sa_history_sync_current.py` |
+| View | list riwayat, tab Sales Incentive di Employee | `views/designation_history_list.xml`, `views/employee_form_inherit.xml` |
+| Menu | Sales Incentive > Operations > Designation History | `spec.py` |
+
+File yang **diubah**:
+
+| File | Perubahan |
+|---|---|
+| `actions/sa_cascade_preview.py` | FTE individu/branch = rata-rata dari riwayat (`fte_avg`). Preview berhenti bila ada hari kerja tanpa jabatan. |
+| `actions/sa_engine_calculate.py` | FTE branch di bagian 5 (branch payout) memakai `fte_avg`. |
+| `compute/c_branch_target_recascade.py` | Mendeteksi perubahan jabatan dan celah riwayat setelah cascade. Tombol Calculate tetap diblokir sampai Cascade dijalankan ulang. |
+
+Karyawan **tanpa riwayat** tetap dihitung dengan jabatannya saat ini, sama seperti sebelumnya.
+
+### 15.2 Langkah pemasangan (urutan)
+
+1. Buat model dan field baru sesuai [FIELDS.md](FIELDS.md) (atau jalankan `build_test_db.py` di database salinan).
+2. Tempel kode compute `c_history_name.py` ke field `x_name` model riwayat.
+3. Buat Automation Rule `VIF: Check Designation History` (trigger: On create and edit; field: Employee, Designation, From, To).
+4. Perbarui kode Server Action `VIF: Cascade Preview` dan `VIF: Engine Calculate`, serta compute `x_recascade_reason`.
+5. Perbarui view Employee, buat view list, window action, dan menu Designation History.
+6. Jalankan **VIF: Backfill Designation History** satu kali (Employees > pilih semua > Action). Tiap karyawan mendapat satu baris riwayat: jabatan saat ini, mulai dari *Effective Target Start* (01-01-2000 bila kosong).
+7. Opsional: buat Scheduled Action harian untuk **VIF: Sync Current Designation** agar promosi yang diinput lebih awal sampai ke form Employee pada tanggalnya.
+
+### 15.3 Cara memasukkan promosi atau demosi
+
+1. Buka Employee > tab **Sales Incentive** > **Designation History** (atau menu Designation History).
+2. Tambah baris baru: jabatan baru dan tanggal **From** (mis. 15-08-2026). Kosongkan **To**.
+3. Baris jabatan lama ditutup otomatis (To = From baru − 1 hari). Jabatan di form Employee ikut berubah bila tanggalnya sudah berlaku.
+4. Setelah itu jalankan Cascade (Preview, lalu Apply) dan Calculate periode yang bersangkutan.
+
+Field **FTE Designation** di Employee menjadi *read-only* setelah karyawan punya riwayat. Ubah jabatan hanya lewat riwayat.
+
+### 15.4 Salah input
+
+| Kondisi | Perilaku sistem |
+|---|---|
+| To lebih kecil dari From | Ditolak. |
+| Dua baris tumpang tindih | Ditolak, dengan nama jabatan dan tanggal yang bentrok. |
+| Perubahan jabatan jatuh di periode **approved** atau **locked** | Ditolak. Reset periode dulu. |
+| Ada hari kerja tanpa jabatan (celah) | Cascade Preview berhenti dengan pesan. Di Branch Target, `Re-cascade Reason` terisi dan Calculate diblokir. |
+| Riwayat diubah setelah Cascade | `Re-cascade Reason`: "Working days or designation changed for: …". Jalankan Cascade ulang (centang *Overwrite Existing*). |
+| Branch target sudah approved | Reset ke draft, perbaiki riwayat, Cascade ulang, Calculate. |
+
+Setiap perubahan tercatat di chatter baris riwayat (nilai lama, nilai baru, pengguna, waktu).
+
+### 15.5 Batasan yang perlu diketahui
+
+1. Hari dihitung berdasarkan **hari kalender**, sama seperti proration sekarang.
+2. Pemeriksaan periode tertutup memakai **tanggal perubahan** (From, dan To + 1 hari). Memindahkan tanggal perubahan **keluar** dari periode tertutup tidak terdeteksi, dan baris yang dihapus tidak bisa diperiksa oleh Automation Rule. Batasi hak ubah dan hapus ke grup Administrator (sudah demikian di `spec.py`).
+3. Flag `x_branch_incentive_eligible` dan `x_individual_incentive_eligible` di Employee masih mengikuti jabatan **saat ini**. Bila suatu jabatan bukan eligible dan karyawan pernah memegangnya di tengah bulan, keputusan eligible tetap memakai jabatan terakhir.
+4. Field `Effective FTE` di form Branch (tampilan "hari ini") memakai jabatan saat ini, bukan rata-rata periode.
+5. Skema pindah cabang atau pindah tipe bisnis di tengah bulan tidak ditangani oleh perubahan ini.
+6. Modul Python `vif_sales_incentive` (di luar folder `docs/odoo_online`) belum diubah.

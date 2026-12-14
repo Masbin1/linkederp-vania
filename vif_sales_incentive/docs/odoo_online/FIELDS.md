@@ -52,20 +52,35 @@ Urutan di bawah = urutan pembuatan. Many2one hanya bisa menunjuk model yang suda
 | 8 | `x_branch_incentive_eligible` | Branch Incentive Eligible | Boolean (Checkbox) | **Compute** `compute/c_employee_branch_eligible.py`, Depends `x_incentive_designation_id`, Stored, editable (Readonly OFF) |
 | 9 | `x_individual_incentive_eligible` | Individual Incentive Eligible | Boolean (Checkbox) | **Compute** `compute/c_employee_individual_eligible.py`, Depends `x_incentive_designation_id`, Stored, editable (Readonly OFF) |
 
-## 4. `account.move` (model standar -- tambah field)
+## 4. `x_incentive_designation_history` -- Incentive Designation History (model baru)
+
+**Chatter:** di form Model, centang **Has Mail Thread** (tidak bisa dimatikan lagi). Field dengan *Tracking* diisi di **Enable Ordered Tracking**.
+
+**Order** (di form Model, isi SETELAH semua field model ini dibuat): `x_employee_id, x_date_from`
+
+| # | Field Name | Label | Type | Detail |
+|---|---|---|---|---|
+| 1 | `x_name` | Name | Char (Text) | **Compute** `compute/c_history_name.py`, Depends `x_employee_id.name,x_designation_id.x_name,x_date_from`, Stored |
+| 2 | `x_employee_id` | Employee | Many2one | Model: `hr.employee`; On Delete: Cascade; Required; Tracking: 10 |
+| 3 | `x_designation_id` | Designation | Many2one | Model: `x_incentive_designation`; On Delete: Restrict; Required; Tracking: 20 |
+| 4 | `x_date_from` | From | Date | Required; Tracking: 30 |
+| 5 | `x_date_to` | To | Date | Tracking: 40; Help: Empty = still in this designation. Filled in automatically when a later designation is entered for the same employee. |
+| 6 | `x_note` | Note | Char (Text) |  |
+
+## 5. `account.move` (model standar -- tambah field)
 
 | # | Field Name | Label | Type | Detail |
 |---|---|---|---|---|
 | 1 | `x_incentive_employee_id` | Incentive Salesperson | Many2one | Model: `hr.employee`; On Delete: Set Null; Help: Filled by automation "VIF: Invoice Incentive Salesperson". Only used for invoices without a project. |
 | 2 | `x_incentive_full_payment_date` | Fully Paid On | Date | **Compute** `compute/c_move_full_payment_date.py`, Depends `payment_state`, Not stored |
 
-## 5. `account.move.line` (model standar -- tambah field)
+## 6. `account.move.line` (model standar -- tambah field)
 
 | # | Field Name | Label | Type | Detail |
 |---|---|---|---|---|
 | 1 | `x_incentive_eligible` | Incentive Eligible | Boolean (Checkbox) | **Compute** `compute/c_move_line_incentive_eligible.py`, Depends `discount,is_downpayment,move_id.invoice_date`, Not stored |
 
-## 6. `x_incentive_rule` -- Incentive Rule Version (model baru)
+## 7. `x_incentive_rule` -- Incentive Rule Version (model baru)
 
 **Order** (di form Model, isi SETELAH semua field model ini dibuat): `x_date_from desc`
 
@@ -82,7 +97,7 @@ Urutan di bawah = urutan pembuatan. Many2one hanya bisa menunjuk model yang suda
 | 9 | `x_cap_tier_in_mixed` | Cap Tier in Mixed Scenario | Boolean (Checkbox) |  |
 | 10 | `x_mixed_cap_tier_level` | Mixed Scenario Cap Level | Integer |  |
 
-## 7. `x_incentive_rule_tier` -- Incentive Tier (model baru)
+## 8. `x_incentive_rule_tier` -- Incentive Tier (model baru)
 
 **Order** (di form Model, isi SETELAH semua field model ini dibuat): `x_level`
 
@@ -99,7 +114,7 @@ Urutan di bawah = urutan pembuatan. Many2one hanya bisa menunjuk model yang suda
 | 9 | `x_payout_rate` | Payout Rate | Float (Decimal) | **Compute** `compute/c_tier_payout_rate.py`, Depends `x_allocation,x_rule_id.x_base_rate`, Stored |
 | 10 | `x_note` | Note | Char (Text) |  |
 
-## 8. `x_incentive_period` -- Incentive Period (model baru)
+## 9. `x_incentive_period` -- Incentive Period (model baru)
 
 **Chatter:** di form Model, centang **Has Mail Thread** dan **Has Mail Activity** (tidak bisa dimatikan lagi). Field dengan *Tracking* diisi di **Enable Ordered Tracking**.
 
@@ -115,7 +130,7 @@ Urutan di bawah = urutan pembuatan. Many2one hanya bisa menunjuk model yang suda
 | 6 | `x_rule_id` | Rule Version | Many2one | Model: `x_incentive_rule`; On Delete: Set Null; Tracking: 40 |
 | 7 | `x_state` | Status | Selection | Nilai: `draft`=Draft, `open`=Open, `calculated`=Calculated, `approved`=Approved, `locked`=Locked; Tracking: 50 |
 
-## 9. `x_incentive_branch_target` -- Incentive Branch Target (model baru)
+## 10. `x_incentive_branch_target` -- Incentive Branch Target (model baru)
 
 **Order** (di form Model, isi SETELAH semua field model ini dibuat): `x_period_id desc, x_branch_id, x_business_type`
 
@@ -135,7 +150,7 @@ Urutan di bawah = urutan pembuatan. Many2one hanya bisa menunjuk model yang suda
 | 12 | `x_needs_recascade` | Population Changed | Boolean (Checkbox) | **Compute** `compute/c_branch_target_needs_recascade.py`, Depends `x_recascade_reason`, Not stored |
 | 13 | `x_payout_total` | Branch Payout | Monetary | **Compute** `compute/c_branch_target_payout_total.py`, Depends `x_period_id,x_branch_id,x_business_type`, Not stored; Currency field: `x_currency_id` |
 
-## 10. `x_incentive_target` -- Incentive Target (model baru)
+## 11. `x_incentive_target` -- Incentive Target (model baru)
 
 **Chatter:** di form Model, centang **Has Mail Thread** (tidak bisa dimatikan lagi). Field dengan *Tracking* diisi di **Enable Ordered Tracking**.
 
@@ -163,7 +178,7 @@ Urutan di bawah = urutan pembuatan. Many2one hanya bisa menunjuk model yang suda
 | 18 | `x_months_remaining` | Months Remaining | Integer | Readonly |
 | 19 | `x_note` | Note | Char (Text) |  |
 
-## 11. `x_incentive_target_movement` -- Incentive Target Movement (model baru)
+## 12. `x_incentive_target_movement` -- Incentive Target Movement (model baru)
 
 **Chatter:** di form Model, centang **Has Mail Thread** (tidak bisa dimatikan lagi). Field dengan *Tracking* diisi di **Enable Ordered Tracking**.
 
@@ -184,7 +199,7 @@ Urutan di bawah = urutan pembuatan. Many2one hanya bisa menunjuk model yang suda
 | 11 | `x_date_effective` | Effective Date | Date |  |
 | 12 | `x_note` | Note | Char (Text) |  |
 
-## 12. `x_incentive_transaction` -- Incentive Transaction (model baru)
+## 13. `x_incentive_transaction` -- Incentive Transaction (model baru)
 
 **Order** (di form Model, isi SETELAH semua field model ini dibuat): `x_source_period_id desc, x_employee_id, id`
 
@@ -229,7 +244,7 @@ Urutan di bawah = urutan pembuatan. Many2one hanya bisa menunjuk model yang suda
 | 37 | `x_reversal_of_id` | Reversal Of | Many2one | Model: `x_incentive_transaction`; On Delete: Set Null |
 | 38 | `x_state` | Status | Selection | Nilai: `draft`=Draft, `confirmed`=Confirmed, `paid_out`=Paid Out, `reversed`=Reversed |
 
-## 13. `x_incentive_payout` -- Incentive Payout (model baru)
+## 14. `x_incentive_payout` -- Incentive Payout (model baru)
 
 **Chatter:** di form Model, centang **Has Mail Thread** (tidak bisa dimatikan lagi). Field dengan *Tracking* diisi di **Enable Ordered Tracking**.
 
@@ -284,7 +299,7 @@ Urutan di bawah = urutan pembuatan. Many2one hanya bisa menunjuk model yang suda
 | 45 | `x_is_frozen` | Frozen | Boolean (Checkbox) | Readonly |
 | 46 | `x_computation_log` | Computation Log | Text (Multiline) | Readonly |
 
-## 14. `x_incentive_cascade` -- Cascade Branch Target (model baru)
+## 15. `x_incentive_cascade` -- Cascade Branch Target (model baru)
 
 **Order** (di form Model, isi SETELAH semua field model ini dibuat): `create_date desc`
 
@@ -300,7 +315,7 @@ Urutan di bawah = urutan pembuatan. Many2one hanya bisa menunjuk model yang suda
 | 8 | `x_currency_id` | Currency | Many2one | Model: `res.currency`; On Delete: Set Null; Related: `x_period_id.x_company_id.currency_id` |
 | 9 | `x_carry_forward_total` | Carry-Forward Total | Monetary | Readonly; Currency field: `x_currency_id` |
 
-## 15. `x_incentive_cascade_line` -- Cascade Preview Line (model baru)
+## 16. `x_incentive_cascade_line` -- Cascade Preview Line (model baru)
 
 | # | Field Name | Label | Type | Detail |
 |---|---|---|---|---|
@@ -317,7 +332,7 @@ Urutan di bawah = urutan pembuatan. Many2one hanya bisa menunjuk model yang suda
 | 11 | `x_incentive_amount` | Total Incentive | Monetary | Currency field: `x_currency_id` |
 | 12 | `x_bonus_amount` | Bonus | Monetary | Currency field: `x_currency_id` |
 
-## 16. `x_incentive_refund` -- Refund Incentive Transaction (model baru)
+## 17. `x_incentive_refund` -- Refund Incentive Transaction (model baru)
 
 **Order** (di form Model, isi SETELAH semua field model ini dibuat): `create_date desc`
 
@@ -334,7 +349,7 @@ Urutan di bawah = urutan pembuatan. Many2one hanya bisa menunjuk model yang suda
 | 9 | `x_refund_amount` | Refund Amount | Monetary | Required; Currency field: `x_currency_id` |
 | 10 | `x_refund_move_id` | Credit Note | Many2one | Model: `account.move`; On Delete: Set Null; Readonly |
 
-## 17. `x_incentive_refund_policy` -- Incentive Refund Policy (model baru)
+## 18. `x_incentive_refund_policy` -- Incentive Refund Policy (model baru)
 
 **Order** (di form Model, isi SETELAH semua field model ini dibuat): `x_sequence, id`
 
@@ -378,6 +393,7 @@ Buat berurutan dari atas: field Compute di bawah membaca One2many di atasnya.
 | `account.move` | `x_incentive_transaction_ids` | Incentive Transactions | One2many | Model: `x_incentive_transaction`; Field relasi: `x_move_id` |
 | `pos.order` | `x_incentive_transaction_ids` | Incentive Transactions | One2many | Model: `x_incentive_transaction`; Field relasi: `x_pos_order_id` |
 | `hr.employee` | `x_incentive_payout_ids` | Incentive Payouts | One2many | Model: `x_incentive_payout`; Field relasi: `x_employee_id` |
+| `hr.employee` | `x_incentive_history_ids` | Designation History | One2many | Model: `x_incentive_designation_history`; Field relasi: `x_employee_id` |
 
 ## Default Value
 

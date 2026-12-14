@@ -257,6 +257,27 @@ def is_active_on(emp, d):
     return True
 
 
+def fte_avg(emp, d_from, d_to, fte_field):
+    """Average FTE over the days emp works inside [d_from, d_to], read from the
+    designation history (fte_field = 'x_fte_individual' or 'x_fte_branch').
+    No history, or no working day in the window: the current designation."""
+    cur = 0.0
+    if emp.x_incentive_designation_id:
+        cur = emp.x_incentive_designation_id[fte_field]
+    start = max(emp.x_incentive_date_start or d_from, d_from)
+    end = min(emp.x_incentive_date_end or d_to, d_to)
+    hist = emp.x_incentive_history_ids
+    if end < start or not hist:
+        return cur
+    total = 0.0
+    for h in hist:
+        s = max(h.x_date_from, start)
+        e = min(h.x_date_to or end, end)
+        if e >= s:
+            total += h.x_designation_id[fte_field] * ((e - s).days + 1)
+    return total / ((end - start).days + 1)
+
+
 def bt_for_employee(emp):
     if not (emp.x_incentive_branch_id and emp.x_incentive_business_type):
         return BranchTarget
@@ -633,14 +654,14 @@ if not only_payout:
     no_branch = credited.filtered(
         lambda e: not (e.x_incentive_branch_id and e.x_incentive_business_type))
     no_target = credited - with_target - no_branch
-    if no_branch or no_target:
+    if no_branch:
         msg = []
         if no_branch:
             msg.append('- No Sales Branch / Business Type: %s'
                        % ', '.join(no_branch.mapped('name')))
-        if no_target:
-            msg.append('- No target in %s: %s'
-                       % (period.x_name, ', '.join(no_target.mapped('name'))))
+        # if no_target:
+        #     msg.append('- No target in %s: %s'
+        #               % (period.x_name, ', '.join(no_target.mapped('name'))))
         raise UserError(
             'These people have sales in %s but would get no payout:\n\n%s\n\n'
             'Fill in their employee incentive settings and run the target '
@@ -757,7 +778,7 @@ for emp in run_emps:
     for t in prior_tx:
         a = net_alloc(t)
         paid_prior += a[0]
-        payout_prior += a[0] * t.x_tier_payout_rate   # its OWN frozen rate
+        payout_prior += a[0] * rate   #di ganti awalnya ini t.x_tier_payout_rate   # its OWN frozen rate
     payout_current = paid_current * rate
     payout_bonus = paid_bonus * rule.x_bonus_rate
 
@@ -924,15 +945,15 @@ if not only_payout:
             touched |= p
             if p.x_is_frozen:
                 continue
-            team_data.append((p, e, e.x_incentive_designation_id.x_fte_branch, False))
+            team_data.append((p, e, fte_avg(e, period.x_date_start, period.x_date_end, 'x_fte_branch'), False))
         for e in global_members:
-            if e in team or not e.x_incentive_designation_id.x_fte_branch:
+            if e in team or not fte_avg(e, period.x_date_start, period.x_date_end, 'x_fte_branch'):
                 continue
             p = get_payout(e)
             touched |= p
             if p.x_is_frozen:
                 continue
-            team_data.append((p, e, e.x_incentive_designation_id.x_fte_branch, True))
+            team_data.append((p, e, fte_avg(e, period.x_date_start, period.x_date_end, 'x_fte_branch'), True))
             if e.id not in global_accum:
                 global_accum[e.id] = [p, 0.0, []]
         if not team_data:
@@ -963,7 +984,10 @@ if not only_payout:
         B.append('    Pool = jumlah Payout Current tim = %s    Total FTE = %s' % (fmt(pool), num(total_fte)))
         for d in team_data:
             share = (d[2] / total_fte) if total_fte else 0.0
-            bp = pool * share * b_rate
+            #sebelum
+            #bp = pool * share * b_rate
+            #sesudah
+            bp = pool * share
             formula = '    Branch Payout = %s x %s / %s x %s = %s' % (
                 fmt(pool), num(d[2]), num(total_fte), rpct(b_rate), fmt(bp))
             if d[3]:

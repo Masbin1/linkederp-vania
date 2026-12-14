@@ -7,6 +7,8 @@
 # Port of incentive.target.cascade.action_preview. For every selected branch:
 #   individual target = branch target x (own FTE / total FTE) x proration
 #                       + own carry-forward
+#   own FTE = average over the days worked, from the designation history, so a
+#   promotion on the 15th weighs each part of the month at its own FTE.
 #   vacant seats / uncovered days / ideal-size gap -> bonus pool, spread by
 #   FTE over the people who worked the full month (their BONUS bucket).
 # =====================================================================
@@ -28,6 +30,43 @@ def proration(emp):
         return 0.0
     total = (period.x_date_end - period.x_date_start).days + 1
     return ((end - start).days + 1) / total
+
+
+def fte_avg(emp, d_from, d_to, fte_field):
+    """Average FTE over the days emp works inside [d_from, d_to], read from the
+    designation history (fte_field = 'x_fte_individual' or 'x_fte_branch').
+    No history, or no working day in the window: the current designation."""
+    cur = 0.0
+    if emp.x_incentive_designation_id:
+        cur = emp.x_incentive_designation_id[fte_field]
+    start = max(emp.x_incentive_date_start or d_from, d_from)
+    end = min(emp.x_incentive_date_end or d_to, d_to)
+    hist = emp.x_incentive_history_ids
+    if end < start or not hist:
+        return cur
+    total = 0.0
+    for h in hist:
+        s = max(h.x_date_from, start)
+        e = min(h.x_date_to or end, end)
+        if e >= s:
+            total += h.x_designation_id[fte_field] * ((e - s).days + 1)
+    return total / ((end - start).days + 1)
+
+
+def history_gap_days(emp, d_from, d_to):
+    """Working days inside [d_from, d_to] that no designation-history row covers."""
+    start = max(emp.x_incentive_date_start or d_from, d_from)
+    end = min(emp.x_incentive_date_end or d_to, d_to)
+    hist = emp.x_incentive_history_ids
+    if end < start or not hist:
+        return 0
+    covered = 0
+    for h in hist:
+        s = max(h.x_date_from, start)
+        e = min(h.x_date_to or end, end)
+        if e >= s:
+            covered += (e - s).days + 1
+    return ((end - start).days + 1) - covered
 
 
 def carry_forward(emp):
@@ -85,7 +124,14 @@ for bt in bts:
         desig = emp.x_incentive_designation_id
         if not desig:
             continue
-        fte = desig.x_fte_individual if wiz.x_scope == 'individual' else desig.x_fte_branch
+        fte_field = 'x_fte_individual' if wiz.x_scope == 'individual' else 'x_fte_branch'
+        gap = history_gap_days(emp, period.x_date_start, period.x_date_end)
+        if gap:
+            raise UserError(
+                'The designation history of %s leaves %s working day(s) of %s without a '
+                'designation. Fix it under Employee > Sales Incentive > Designation '
+                'History, then run Preview again.' % (emp.name, gap, period.x_name))
+        fte = fte_avg(emp, period.x_date_start, period.x_date_end, fte_field)
         if not fte:
             continue
         if emp.x_is_vacant_slot or not proration(emp):

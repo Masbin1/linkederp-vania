@@ -2,8 +2,10 @@
 # Depends: x_state, x_period_id, x_branch_id, x_business_type
 #
 # Has the team changed since the targets were cascaded? Somebody's working
-# days moved (resignation / join date entered) or a new person has no target
-# row yet. The Calculate buttons refuse to run while this is set.
+# days moved (resignation / join date entered), somebody's designation moved
+# (promotion / demotion entered in the Designation History), the history has
+# a gap, or a new person has no target row yet. The Calculate buttons refuse
+# to run while this is set.
 
 
 def proration(emp, p):
@@ -13,6 +15,39 @@ def proration(emp, p):
         return 0.0
     total = (p.x_date_end - p.x_date_start).days + 1
     return ((end - start).days + 1) / total
+
+
+def fte_avg(emp, d_from, d_to, fte_field):
+    cur = 0.0
+    if emp.x_incentive_designation_id:
+        cur = emp.x_incentive_designation_id[fte_field]
+    start = max(emp.x_incentive_date_start or d_from, d_from)
+    end = min(emp.x_incentive_date_end or d_to, d_to)
+    hist = emp.x_incentive_history_ids
+    if end < start or not hist:
+        return cur
+    total = 0.0
+    for h in hist:
+        s = max(h.x_date_from, start)
+        e = min(h.x_date_to or end, end)
+        if e >= s:
+            total += h.x_designation_id[fte_field] * ((e - s).days + 1)
+    return total / ((end - start).days + 1)
+
+
+def history_gap_days(emp, d_from, d_to):
+    start = max(emp.x_incentive_date_start or d_from, d_from)
+    end = min(emp.x_incentive_date_end or d_to, d_to)
+    hist = emp.x_incentive_history_ids
+    if end < start or not hist:
+        return 0
+    covered = 0
+    for h in hist:
+        s = max(h.x_date_from, start)
+        e = min(h.x_date_to or end, end)
+        if e >= s:
+            covered += (e - s).days + 1
+    return ((end - start).days + 1) - covered
 
 
 Target = self.env['x_incentive_target']
@@ -29,11 +64,27 @@ for record in self:
         ])
         if targets:
             stale = []
+            gaps = []
             for t in targets:
-                if abs(t.x_proration_ratio - proration(t.x_employee_id, p)) > 0.0001:
-                    stale.append(t.x_employee_id.name)
-            if stale:
-                reason = 'Working days changed for: %s' % ', '.join(stale)
+                emp = t.x_employee_id
+                if history_gap_days(emp, p.x_date_start, p.x_date_end):
+                    gaps.append(emp.name)
+                    continue
+                if abs(t.x_proration_ratio - proration(emp, p)) > 0.0001:
+                    stale.append(emp.name)
+                    continue
+                # The cascade stores the individual or the branch FTE (wizard
+                # scope): stale only if the stored value matches neither today.
+                if t.x_source == 'rf_cascade' and t.x_fte_used:
+                    f_ind = fte_avg(emp, p.x_date_start, p.x_date_end, 'x_fte_individual')
+                    f_br = fte_avg(emp, p.x_date_start, p.x_date_end, 'x_fte_branch')
+                    if (abs(t.x_fte_used - f_ind) > 0.0001
+                            and abs(t.x_fte_used - f_br) > 0.0001):
+                        stale.append(emp.name)
+            if gaps:
+                reason = 'Designation history has a gap for: %s' % ', '.join(gaps)
+            elif stale:
+                reason = 'Working days or designation changed for: %s' % ', '.join(stale)
             else:
                 covered = targets.mapped('x_employee_id')
                 team = Employee.search([

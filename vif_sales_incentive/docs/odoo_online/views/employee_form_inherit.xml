@@ -7,7 +7,7 @@
                 <group string="Sales Organisation">
                     <field name="x_incentive_branch_id"/>
                     <field name="x_incentive_business_type"/>
-                    <field name="x_incentive_designation_id"/>
+                    <field name="x_incentive_designation_id" readonly="x_incentive_history_ids"/>
                     <field name="x_is_vacant_slot"/>
                     <field name="x_is_global_branch_member"/>
                 </group>
@@ -24,6 +24,15 @@
                     <field name="x_individual_incentive_eligible"/>
                 </group>
             </group>
+            <separator string="Designation History (promotion / demotion)"/>
+            <field name="x_incentive_history_ids" nolabel="1">
+                <list editable="bottom">
+                    <field name="x_designation_id"/>
+                    <field name="x_date_from"/>
+                    <field name="x_date_to"/>
+                    <field name="x_note"/>
+                </list>
+            </field>
             <field name="x_incentive_payout_ids" readonly="1">
                 <list>
                     <field name="x_period_id"/>

@@ -382,6 +382,23 @@ MODELS = [
         ('x_note', 'char', 'Note', {}),
         ('x_active', 'boolean', 'Active', {}),
     ]),
+    ('x_incentive_designation_history', 'Incentive Designation History', [
+        ('x_name', 'char', 'Name', {
+            'compute': 'c_history_name.py', 'store': True,
+            'depends': 'x_employee_id.name,x_designation_id.x_name,x_date_from'}),
+        ('x_employee_id', 'many2one', 'Employee', {
+            'relation': 'hr.employee', 'required': True, 'ondelete': 'cascade',
+            'tracking': 10}),
+        ('x_designation_id', 'many2one', 'Designation', {
+            'relation': 'x_incentive_designation', 'required': True,
+            'ondelete': 'restrict', 'tracking': 20}),
+        ('x_date_from', 'date', 'From', {'required': True, 'tracking': 30}),
+        ('x_date_to', 'date', 'To', {
+            'tracking': 40,
+            'help': 'Empty = still in this designation. Filled in automatically '
+                    'when a later designation is entered for the same employee.'}),
+        ('x_note', 'char', 'Note', {}),
+    ]),
 ]
 
 # Fields added to STANDARD models. hr.employee must come before the models
@@ -485,6 +502,9 @@ EXTRA_FIELDS = [
      {'relation': 'x_incentive_transaction', 'relation_field': 'x_pos_order_id'}),
     ('hr.employee', 'x_incentive_payout_ids', 'one2many', 'Incentive Payouts',
      {'relation': 'x_incentive_payout', 'relation_field': 'x_employee_id'}),
+    ('hr.employee', 'x_incentive_history_ids', 'one2many', 'Designation History',
+     {'relation': 'x_incentive_designation_history',
+      'relation_field': 'x_employee_id'}),
 ]
 
 # Models with a chatter (Settings > Technical > Models > Has Mail Thread /
@@ -495,6 +515,7 @@ MAIL_MODELS = {
     'x_incentive_payout': False,
     'x_incentive_target': False,
     'x_incentive_target_movement': False,
+    'x_incentive_designation_history': False,
 }
 
 # Default sort order of each model (Settings > Technical > Models > Order),
@@ -513,13 +534,15 @@ MODEL_ORDER = {
     'x_incentive_cascade': 'create_date desc',
     'x_incentive_refund': 'create_date desc',
     'x_incentive_refund_policy': 'x_sequence, id',
+    'x_incentive_designation_history': 'x_employee_id, x_date_from',
 }
 
 # Creation order: masters, then the employee fields every later model relates
 # through, then the rest.
 BUILD_ORDER = [
     'x_incentive_designation', 'x_incentive_branch',
-    'hr.employee', 'account.move', 'account.move.line',
+    'hr.employee', 'x_incentive_designation_history',
+    'account.move', 'account.move.line',
     'x_incentive_rule', 'x_incentive_rule_tier', 'x_incentive_period',
     'x_incentive_branch_target', 'x_incentive_target',
     'x_incentive_target_movement', 'x_incentive_transaction',
@@ -584,6 +607,10 @@ SERVER_ACTIONS = [
     ('VIF: Refund Confirm', 'x_incentive_refund', 'sa_refund_confirm.py'),
     ('VIF: Backfill Invoice Salesperson', 'x_incentive_period',
      'sa_backfill_incentive_employee.py'),
+    ('VIF: Backfill Designation History', 'hr.employee',
+     'sa_history_backfill.py'),
+    ('VIF: Sync Current Designation', 'x_incentive_designation_history',
+     'sa_history_sync_current.py'),
 ]
 
 # Automation rules (Settings > Technical > Automation Rules).
@@ -600,6 +627,10 @@ AUTOMATIONS = [
     ('VIF: Check Same-Day Handover', 'hr.employee', 'on_create_or_write',
      ['x_incentive_branch_id', 'x_incentive_business_type',
       'x_incentive_date_start', 'x_incentive_date_end'], 'au_check_employee.py'),
+    ('VIF: Check Designation History', 'x_incentive_designation_history',
+     'on_create_or_write',
+     ['x_employee_id', 'x_designation_id', 'x_date_from', 'x_date_to'],
+     'au_check_designation_history.py'),
     ('VIF: Target Movement Reference', 'x_incentive_target_movement', 'on_create',
      [], 'au_movement_name.py'),
     ('VIF: Invoice Incentive Salesperson', 'account.move', 'on_create_or_write',
@@ -638,6 +669,7 @@ VIEWS = [
     ('x_incentive_branch.form', 'x_incentive_branch', 'form', 'branch_form.xml', None),
     ('x_incentive_branch.list', 'x_incentive_branch', 'list', 'branch_list.xml', None),
     ('x_incentive_designation.list', 'x_incentive_designation', 'list', 'designation_list.xml', None),
+    ('x_incentive_designation_history.list', 'x_incentive_designation_history', 'list', 'designation_history_list.xml', None),
     ('x_incentive_refund_policy.list', 'x_incentive_refund_policy', 'list', 'refund_policy_list.xml', None),
     ('hr.employee.form.x_incentive', 'hr.employee', 'form', 'employee_form_inherit.xml', 'hr.view_employee_form'),
     ('account.move.form.x_incentive', 'account.move', 'form', 'move_form_inherit.xml', 'account.view_move_form'),
@@ -659,6 +691,7 @@ WINDOW_ACTIONS = [
     ('Sales Branches', 'x_incentive_branch', 'list,form', '[]', '{}'),
     ('FTE Designations', 'x_incentive_designation', 'list,form', '[]', '{}'),
     ('Refund Policies', 'x_incentive_refund_policy', 'list,form', '[]', '{}'),
+    ('Designation History', 'x_incentive_designation_history', 'list,form', '[]', '{}'),
 ]
 
 # Menus (Settings > Technical > User Interface > Menu Items).
@@ -673,6 +706,7 @@ MENUS = [
     ('Cascade Branch Target', 'Operations', 'Cascade Branch Target', 25, 'VIF Incentive / Administrator'),
     ('Branch Targets', 'Operations', 'Branch Targets', 27, 'VIF Incentive / Administrator'),
     ('Target Movements', 'Operations', 'Target Movements', 30, 'VIF Incentive / Administrator'),
+    ('Designation History', 'Operations', 'Designation History', 35, 'VIF Incentive / Administrator'),
     ('Reporting', 'Sales Incentive', None, 20, None),
     ('Payouts', 'Reporting', 'Incentive Payouts', 10, None),
     ('Transactions', 'Reporting', 'Incentive Transactions', 20, None),
@@ -696,7 +730,7 @@ READ_MODELS = [
     'x_incentive_branch', 'x_incentive_branch_target', 'x_incentive_designation',
     'x_incentive_period', 'x_incentive_rule', 'x_incentive_rule_tier',
     'x_incentive_target', 'x_incentive_target_movement', 'x_incentive_refund_policy',
-    'x_incentive_transaction', 'x_incentive_payout',
+    'x_incentive_transaction', 'x_incentive_payout', 'x_incentive_designation_history',
 ]
 # (rule name, model, group, domain)
 RECORD_RULES = [
@@ -715,4 +749,9 @@ RECORD_RULES = [
     ('Transaction: subordinates', 'x_incentive_transaction', 'VIF Incentive / Manager',
      "['|', ('x_employee_id.user_id', '=', user.id), ('x_employee_id', 'child_of', user.employee_id.id)]"),
     ('Transaction: all', 'x_incentive_transaction', 'VIF Incentive / Administrator', "[(1, '=', 1)]"),
+    ('Designation history: own', 'x_incentive_designation_history', 'VIF Incentive / Salesperson',
+     "[('x_employee_id.user_id', '=', user.id)]"),
+    ('Designation history: subordinates', 'x_incentive_designation_history', 'VIF Incentive / Manager',
+     "['|', ('x_employee_id.user_id', '=', user.id), ('x_employee_id', 'child_of', user.employee_id.id)]"),
+    ('Designation history: all', 'x_incentive_designation_history', 'VIF Incentive / Administrator', "[(1, '=', 1)]"),
 ]
