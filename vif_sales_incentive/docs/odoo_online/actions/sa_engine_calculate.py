@@ -987,7 +987,10 @@ if not only_payout:
             #sebelum
             #bp = pool * share * b_rate
             #sesudah
-            bp = pool * share
+            if b_rate:
+                bp = pool * share
+            else:
+                bp = 0
             formula = '    Branch Payout = %s x %s / %s x %s = %s' % (
                 fmt(pool), num(d[2]), num(total_fte), rpct(b_rate), fmt(bp))
             if d[3]:
