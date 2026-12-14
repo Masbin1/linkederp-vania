@@ -477,6 +477,7 @@ Karyawan **tanpa riwayat** tetap dihitung dengan jabatannya saat ini, sama seper
 
 1. Buat model dan field baru sesuai [FIELDS.md](FIELDS.md) (atau jalankan `build_test_db.py` di database salinan).
 2. Tempel kode compute `c_history_name.py` ke field `x_name` model riwayat.
+2a. **Hak akses (wajib, kalau tidak form Employee error "Access Error ... x_incentive_designation_history").** Settings > Technical > Security > Access Rights: Administrator = Read/Write/Create/Delete, Salesperson = Read saja. Lalu buat 3 Record Rules (own, subordinates, all) seperti di `RECORD_RULES` pada `spec.py`. Pengguna di luar grup VIF yang membuka form Employee perlu dimasukkan ke grup VIF, atau diberi akses baca.
 3. Buat Automation Rule `VIF: Check Designation History` (trigger: On create and edit; field: Employee, Designation, From, To).
 4. Perbarui kode Server Action `VIF: Cascade Preview` dan `VIF: Engine Calculate`, serta compute `x_recascade_reason`.
 5. Perbarui view Employee, buat view list, window action, dan menu Designation History.
