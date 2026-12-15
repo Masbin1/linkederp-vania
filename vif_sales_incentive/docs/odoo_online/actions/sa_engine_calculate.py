@@ -260,6 +260,7 @@ def is_active_on(emp, d):
 def fte_avg(emp, d_from, d_to, fte_field):
     """Average FTE over the days emp works inside [d_from, d_to], read from the
     designation history (fte_field = 'x_fte_individual' or 'x_fte_branch').
+    A promotion / demotion inside the window weighs each part at its own FTE.
     No history, or no working day in the window: the current designation."""
     cur = 0.0
     if emp.x_incentive_designation_id:
@@ -911,6 +912,8 @@ for emp in run_emps:
 # ---------------------------------------------------------------------
 # 5. Branch payout: pool = team's payout_current, split by branch FTE,
 #    x branch tier rate. Global members (e.g. Pak Kenny) join every branch.
+#    Branch FTE = average over the period from the designation history, so a
+#    promotion / demotion in mid-month weighs each part at its own FTE.
 if not only_payout:
     # ---------------------------------------------------------------------
     global_members = Employee.search([
@@ -978,13 +981,14 @@ if not only_payout:
         B.append('    Achievement cabang = %s / %s = %s -> %s, rate %s' % (
             fmt(b_net), fmt(bt.x_amount_total), pct(b_ach), b_tier.x_name if b_tier else 'Tier 0', rpct(b_rate)))
         B.append('    Tim yang ikut (aktif pada %s) dan Payout Current-nya:' % dstr(period.x_date_start))
+        B.append('    (FTE = rata-rata tertimbang hari kerja di %s, dari Designation History)' % period.x_name)
         for d in team_data:
             B.append('      %-34s FTE %5s  %18s%s' % (d[1].name[:34], num(d[2]), fmt(d[0].x_payout_current),
                                                   '  (Global Branch Member)' if d[3] else ''))
         B.append('    Pool = jumlah Payout Current tim = %s    Total FTE = %s' % (fmt(pool), num(total_fte)))
         for d in team_data:
             share = (d[2] / total_fte) if total_fte else 0.0
-            #sebelum
+            #sebelum tgl 14 Dec
             #bp = pool * share * b_rate
             #sesudah
             if b_rate:

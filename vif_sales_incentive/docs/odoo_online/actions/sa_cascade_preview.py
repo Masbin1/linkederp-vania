@@ -1,16 +1,21 @@
 # =====================================================================
-# Server Action : "VIF: Cascade Preview"     (name must match exactly --
-#                 Cascade Apply looks it up by name)
+# Server Action : "VIF: Cascade Preview"   (nama harus persis sama --
+#                 Cascade Apply mencari action ini berdasarkan nama)
 # Model         : Cascade Branch Target (x_incentive_cascade)
-# Button        : Preview
 #
-# Port of incentive.target.cascade.action_preview. For every selected branch:
-#   individual target = branch target x (own FTE / total FTE) x proration
-#                       + own carry-forward
-#   own FTE = average over the days worked, from the designation history, so a
-#   promotion on the 15th weighs each part of the month at its own FTE.
-#   vacant seats / uncovered days / ideal-size gap -> bonus pool, spread by
-#   FTE over the people who worked the full month (their BONUS bucket).
+# Rumus per cabang:
+#   total_fte  = jumlah FTE seat yang terisi karyawan aktif di periode
+#                (tanpa proration; vacant slot, karyawan yang sudah keluar
+#                 sebelum periode, dan selisih ideal size TIDAK dihitung)
+#   base       = target cabang x fte / total_fte x proration
+#   total      = base + carry-forward + bonus
+#   bonus pool = HANYA dari porsi seat karyawan yang resign di periode ini
+#                dan tidak terisi pengganti, dibagi menurut FTE ke karyawan
+#                yang bekerja penuh sebulan dan tidak resign.
+#
+# FTE karyawan = rata-rata tertimbang hari kerja di periode, dibaca dari
+# Designation History. Promosi / demosi di tengah bulan: tiap bagian bulan
+# dihitung dengan FTE jabatannya sendiri. Tanpa riwayat: jabatan saat ini.
 # =====================================================================
 Employee = env['hr.employee']
 BranchTarget = env['x_incentive_branch_target']
@@ -69,8 +74,13 @@ def history_gap_days(emp, d_from, d_to):
     return ((end - start).days + 1) - covered
 
 
+def resigned_in_period(emp):
+    d = emp.x_incentive_date_end
+    return bool(d) and period.x_date_start <= d <= period.x_date_end
+
+
 def carry_forward(emp):
-    """This employee's own carry-forward from prior LOCKED months of the rule."""
+    """Carry-forward milik karyawan dari bulan LOCKED sebelumnya pada rule yang sama."""
     if not period.x_rule_id:
         return 0.0
     locked_periods = BranchTarget.search([
@@ -90,7 +100,7 @@ def carry_forward(emp):
     return sum(prior.mapped('x_carry_forward_amount'))
 
 
-# Branch target rows: one per selected branch, else error.
+# --- Validasi: setiap cabang harus punya Branch Target -------------------
 bts = BranchTarget
 missing = []
 for branch in wiz.x_branch_ids:
@@ -108,42 +118,46 @@ if missing:
 
 wiz.x_line_ids.unlink()
 carry_total = 0.0
+fte_field = 'x_fte_individual' if wiz.x_scope == 'individual' else 'x_fte_branch'
 
 for bt in bts:
     branch = bt.x_branch_id
-    # -- population ---------------------------------------------------
-    active = []
-    vacant = []
+    target_amount = bt.x_amount
+
+    # --- 1. Pisahkan populasi: active / vacant ---------------------------
+    active = []    # (emp, fte, prorate)
+    vacant = []    # hanya informasi; tidak masuk penyebut maupun bonus
     for emp in Employee.search([
             ('x_incentive_branch_id', '=', branch.id),
             ('x_incentive_business_type', '=', wiz.x_business_type)]):
+        # Sudah keluar sebelum periode / belum masuk sampai akhir periode
         if emp.x_incentive_date_end and emp.x_incentive_date_end < period.x_date_start:
             continue
         if emp.x_incentive_date_start and emp.x_incentive_date_start > period.x_date_end:
             continue
         desig = emp.x_incentive_designation_id
-        if not desig:
+        if not desig or desig.x_name == 'Support':
             continue
-        fte_field = 'x_fte_individual' if wiz.x_scope == 'individual' else 'x_fte_branch'
         gap = history_gap_days(emp, period.x_date_start, period.x_date_end)
         if gap:
             raise UserError(
-                'The designation history of %s leaves %s working day(s) of %s without a '
-                'designation. Fix it under Employee > Sales Incentive > Designation '
-                'History, then run Preview again.' % (emp.name, gap, period.x_name))
+                'Designation History %s menyisakan %s hari kerja di %s tanpa jabatan. '
+                'Perbaiki di Employee > Sales Incentive > Designation History, '
+                'lalu jalankan Preview lagi.' % (emp.name, gap, period.x_name))
         fte = fte_avg(emp, period.x_date_start, period.x_date_end, fte_field)
         if not fte:
             continue
-        if emp.x_is_vacant_slot or not proration(emp):
+        prorate = proration(emp)
+        if emp.x_is_vacant_slot or not prorate:
             vacant.append((emp, fte))
-        else:
-            active.append((emp, fte))
+            continue
+        active.append((emp, fte, prorate))
+
     if not active:
         raise UserError('No eligible salesperson found for %s / %s.'
                         % (branch.x_name, (wiz.x_business_type or '').upper()))
 
-    # -- seats: a resignation chained to the same-designation hire that
-    #    fills it counts ONCE in the FTE denominator -------------------
+    # --- 2. Susun seat: karyawan resign + penggantinya = 1 seat ----------
     by_id = {}
     for a in active:
         by_id[a[0].id] = a
@@ -175,67 +189,48 @@ for bt in bts:
             chain.append(by_id[cur])
         seats.append(chain)
 
-    # -- ideal team size gap (empty chair weighs 1.0) ------------------
-    ideal = (branch.x_ideal_team_size_b2b if wiz.x_business_type == 'b2b'
-             else branch.x_ideal_team_size_b2c)
-    gap_fte = 0.0
-    if ideal:
-        seated = 0
-        for emp in Employee.search([
-                ('x_incentive_branch_id', '=', branch.id),
-                ('x_incentive_business_type', '=', wiz.x_business_type)]):
-            if emp.x_incentive_date_start and emp.x_incentive_date_start > period.x_date_start:
-                continue
-            if emp.x_incentive_date_end and emp.x_incentive_date_end < period.x_date_start:
-                continue
-            seated += 1
-        gap_fte = float(max(0, ideal - seated))
+    # --- 3. Penyebut: FTE seat terisi, tanpa proration -------------------
+    total_fte = sum(chain[0][1] for chain in seats)
+    if not total_fte:
+        raise UserError('Total FTE is zero for %s.' % branch.x_name)
+    per_fte = target_amount / total_fte
 
-    total_fte_all = (sum([s[0][1] for s in seats]) + sum([v[1] for v in vacant]) + gap_fte)
-    if not total_fte_all:
-        raise UserError('Total effective FTE is zero for %s.' % branch.x_name)
+    # --- 4. Bonus pool: hanya porsi seat yang kosong karena resign -------
+    bonus_pool = 0.0
+    for chain in seats:
+        if not any(resigned_in_period(c[0]) for c in chain):
+            continue
+        covered = sum(c[2] for c in chain)
+        uncovered = max(0.0, 1.0 - covered)
+        if uncovered:
+            bonus_pool += per_fte * chain[0][1] * uncovered
 
-    base_target = bt.x_amount
-    vacant_pool = 0.0
-    rows = []
-    for seat in seats:
-        seat_base = base_target * (seat[0][1] / total_fte_all)
-        coverage = 0.0
-        for a in seat:
-            emp = a[0]
-            p = proration(emp)
-            coverage += p
-            cf = carry_forward(emp)
-            carry_total += cf
-            rows.append((emp, a[1], p, seat_base * p, cf))
-        if wiz.x_redistribute_vacant:
-            vacant_pool += seat_base * max(0.0, 1.0 - coverage)
-    if wiz.x_redistribute_vacant:
-        vacant_pool += sum([base_target * (v[1] / total_fte_all) for v in vacant])
-        vacant_pool += base_target * (gap_fte / total_fte_all)
+    full_month = [a for a in active
+                  if a[2] >= 1.0 and not resigned_in_period(a[0])]
+    full_fte = sum(a[1] for a in full_month)
+    bonus_by_emp = {}
+    if wiz.x_redistribute_vacant and bonus_pool and full_fte:
+        for a in full_month:
+            bonus_by_emp[a[0].id] = bonus_pool * a[1] / full_fte
 
-    # Pool goes to full-month people; if nobody worked the whole month,
-    # to everyone weighted by proration.
-    receivers = [(r[0], r[1]) for r in rows if r[2] >= 1.0]
-    if not receivers:
-        receivers = [(r[0], r[1] * r[2]) for r in rows]
-    total_recv = sum([r[1] for r in receivers])
-    share_by_emp = {}
-    if total_recv:
-        for r in receivers:
-            share_by_emp[r[0].id] = r[1] / total_recv
-
-    for r in rows:
+    # --- 5. Buat baris preview -------------------------------------------
+    for emp, fte, prorate in active:
+        base = per_fte * fte * prorate
+        cf = carry_forward(emp)
+        bonus = bonus_by_emp.get(emp.id, 0.0)
+        carry_total += cf
         Line.create({
             'x_cascade_id': wiz.id,
             'x_branch_target_id': bt.id,
-            'x_employee_id': r[0].id,
-            'x_fte': r[1],
-            'x_proration': r[2],
-            'x_base_amount': r[3],
-            'x_carry_forward_amount': r[4],
-            'x_incentive_amount': r[3] + r[4],
-            'x_bonus_amount': vacant_pool * share_by_emp.get(r[0].id, 0.0),
+            'x_branch_id': branch.id,
+            'x_employee_id': emp.id,
+            'x_designation_id': emp.x_incentive_designation_id.id,
+            'x_fte': fte,
+            'x_proration': prorate,
+            'x_base_amount': base,
+            'x_carry_forward_amount': cf,
+            'x_bonus_amount': bonus,
+            'x_incentive_amount': base + cf + bonus,
         })
 
 wiz.write({'x_carry_forward_total': carry_total})
