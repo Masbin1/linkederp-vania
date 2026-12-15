@@ -774,9 +774,13 @@ for emp in run_emps:
         ('x_is_downpayment', '=', False),
         ('x_state', '!=', 'reversed'),
         ('x_incentive_alloc', '>', 0.0)])
+    # A prior-month invoice is paid only if its SOURCE month reached a tier
+    # (frozen rate on the row != 0). Source month at Tier 0 -> not paid, even
+    # though it is fully paid now.
+    prior_paid_tx = prior_tx.filtered(lambda t: t.x_tier_payout_rate)
     paid_prior = 0.0
     payout_prior = 0.0
-    for t in prior_tx:
+    for t in prior_paid_tx:
         a = net_alloc(t)
         paid_prior += a[0]
         payout_prior += a[0] * rate   #di ganti awalnya ini t.x_tier_payout_rate   # its OWN frozen rate
@@ -853,12 +857,12 @@ for emp in run_emps:
         L.append('    (tidak ada)')
     L.append('')
     L.append('[6] PAID PRIOR MONTH = invoice bulan sebelumnya yang baru lunas di %s' % pname)
-    for t in prior_tx.sorted('x_invoice_date'):
+    for t in prior_paid_tx.sorted('x_invoice_date'):
         a = net_alloc(t)
         L.append('    %-16s %s (%s, rate %s) lunas %s %16s -> %s' % (
             tx_ref(t), dstr(t.x_invoice_date), t.x_source_period_id.x_name, rpct(t.x_tier_payout_rate),
             dstr(t.x_payment_date), fmt(a[0]), fmt(a[0] * t.x_tier_payout_rate)))
-    if not prior_tx:
+    if not prior_paid_tx:
         L.append('    (tidak ada)')
     L.append('    = Paid Prior Month: %s' % fmt(paid_prior))
     skipped_prior = Tx.search([
@@ -866,7 +870,7 @@ for emp in run_emps:
         ('x_payment_period_id', '=', period.id),
         ('x_source_period_id', '!=', period.id),
         ('x_transaction_type', '=', 'invoice'),
-        ('x_state', '!=', 'reversed')]) - prior_tx
+        ('x_state', '!=', 'reversed')]) - prior_paid_tx
     if skipped_prior:
         L.append('    Lunas di %s tapi TIDAK dibayar:' % pname)
         for t in skipped_prior.sorted('x_invoice_date'):
