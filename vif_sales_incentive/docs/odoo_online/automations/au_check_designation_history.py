@@ -4,13 +4,15 @@
 #                   (When updating: Employee, Designation, From, To)
 # Action          : Execute Code
 #
-# One row = one designation held over a date range. A promotion or demotion
-# is a NEW row; the open row before it is closed automatically.
-#   1. (new row, employee has no history yet) the designation the employee
-#      holds today becomes the first row, ending the day before this one.
-#   2. An open row (empty To) that started earlier is closed the day before.
-#   3. Validate: dates, overlap, designation FTE, closed periods.
-#   4. Copy the designation valid TODAY onto the employee.
+# One row = one designation AND one team (Sales Branch + Business Type) held
+# over a date range. A promotion, demotion or move to another team is a NEW
+# row; the open row before it is closed automatically.
+#   1. (new row, employee has no history yet) the designation and team the
+#      employee holds today become the first row, ending the day before this one.
+#   2. Empty Sales Branch / Business Type = same as the row before.
+#   3. An open row (empty To) that started earlier is closed the day before.
+#   4. Validate: dates, overlap, designation FTE, closed periods.
+#   5. Copy the designation and team valid TODAY onto the employee.
 # Rows made by the backfill action (context vif_backfill) skip all of this.
 if env.context.get('vif_backfill'):
     records = env['x_incentive_designation_history']
@@ -32,17 +34,32 @@ for rec in records:
             History.create({
                 'x_employee_id': emp.id,
                 'x_designation_id': emp.x_incentive_designation_id.id,
+                'x_branch_id': emp.x_incentive_branch_id.id or False,
+                'x_business_type': emp.x_incentive_business_type or False,
                 'x_date_from': base_from,
                 'x_date_to': rec.x_date_from - one_day,
                 'x_note': 'Created automatically from the current designation.'})
             others = History.search([('x_employee_id', '=', emp.id), ('id', '!=', rec.id)])
 
-    # 2. close the open row that this one follows
+    # 2. team left empty = the team of the row just before this one
+    if not rec.x_branch_id or not rec.x_business_type:
+        before = others.filtered(lambda o: o.x_date_from < rec.x_date_from).sorted(
+            'x_date_from', reverse=True)[:1]
+        rec.with_context(vif_backfill=True).write({
+            'x_branch_id': (rec.x_branch_id or before.x_branch_id
+                            or emp.x_incentive_branch_id).id or False,
+            'x_business_type': (rec.x_business_type or before.x_business_type
+                                or emp.x_incentive_business_type or False)})
+    if not rec.x_branch_id or not rec.x_business_type:
+        raise UserError('%s: fill in the Sales Branch and Business Type -- there is no '
+                        'earlier row or employee setting to copy them from.' % emp.name)
+
+    # 2b. close the open row that this one follows
     for o in others:
         if not o.x_date_to and o.x_date_from < rec.x_date_from:
             o.write({'x_date_to': rec.x_date_from - one_day})
 
-    # 3. validation
+    # 4. validation
     if rec.x_date_to and rec.x_date_to < rec.x_date_from:
         raise UserError('%s: the "To" date is before the "From" date.' % emp.name)
     des = rec.x_designation_id
@@ -75,12 +92,19 @@ for rec in records:
                 '(%s). Reset that period first, or make the change effective in an '
                 'open period.' % (emp.name, b, closed.x_name, closed.x_state))
 
-    # 4. employee shows the designation valid today
+    # 5. employee shows the designation and team valid today
     rows = History.search([
         ('x_employee_id', '=', emp.id), ('x_date_from', '<=', today)],
         order='x_date_from desc')
     for row in rows:
         if not row.x_date_to or row.x_date_to >= today:
+            vals = {}
             if emp.x_incentive_designation_id != row.x_designation_id:
-                emp.write({'x_incentive_designation_id': row.x_designation_id.id})
+                vals['x_incentive_designation_id'] = row.x_designation_id.id
+            if row.x_branch_id and emp.x_incentive_branch_id != row.x_branch_id:
+                vals['x_incentive_branch_id'] = row.x_branch_id.id
+            if row.x_business_type and emp.x_incentive_business_type != row.x_business_type:
+                vals['x_incentive_business_type'] = row.x_business_type
+            if vals:
+                emp.write(vals)
             break

@@ -124,6 +124,10 @@ MODELS = [
         ('x_employee_id', 'many2one', 'Employee', {'relation': 'hr.employee',
                                                     'required': True, 'ondelete': 'restrict',
                                                     'tracking': 20}),
+        ('x_branch_target_id', 'many2one', 'Branch Target', {
+            'relation': 'x_incentive_branch_target', 'ondelete': 'set null',
+            'help': 'The team (branch + business type) this target row belongs to. '
+                    'Somebody who moved team in the month has one row per team.'}),
         ('x_branch_id', 'many2one', 'Branch', {
             'relation': 'x_incentive_branch',
             'related': 'x_employee_id.x_incentive_branch_id', 'store': True}),
@@ -198,11 +202,10 @@ MODELS = [
             ('sp3', 'Salesperson 3'), ('salesperson', 'Salesperson / Cashier')]}),
         ('x_split_share', 'float', 'Share', {}),
         ('x_branch_id', 'many2one', 'Branch', {
-            'relation': 'x_incentive_branch',
-            'related': 'x_employee_id.x_incentive_branch_id', 'store': True}),
+            'relation': 'x_incentive_branch', 'index': True,
+            'help': 'Team on the invoice date, filled by Calculate (not the current team).'}),
         ('x_business_type', 'selection', 'Business Type', {
-            'selection': SEL_BTYPE,
-            'related': 'x_employee_id.x_incentive_business_type', 'store': True}),
+            'selection': SEL_BTYPE, 'index': True}),
         ('x_partner_id', 'many2one', 'Customer', {'relation': 'res.partner'}),
         ('x_product_id', 'many2one', 'Product', {'relation': 'product.product'}),
         ('x_company_id', 'many2one', 'Company', {'relation': 'res.company'}),
@@ -254,11 +257,10 @@ MODELS = [
             'relation': 'hr.employee', 'related': 'x_employee_id.parent_id', 'store': True,
             'tracking': 10}),
         ('x_branch_id', 'many2one', 'Branch', {
-            'relation': 'x_incentive_branch',
-            'related': 'x_employee_id.x_incentive_branch_id', 'store': True}),
+            'relation': 'x_incentive_branch', 'index': True,
+            'help': 'Team at the end of the period, filled by Calculate.'}),
         ('x_business_type', 'selection', 'Business Type', {
-            'selection': SEL_BTYPE,
-            'related': 'x_employee_id.x_incentive_business_type', 'store': True}),
+            'selection': SEL_BTYPE, 'index': True}),
         ('x_company_id', 'many2one', 'Company', {
             'relation': 'res.company', 'related': 'x_period_id.x_company_id',
             'store': True}),
@@ -382,16 +384,22 @@ MODELS = [
         ('x_note', 'char', 'Note', {}),
         ('x_active', 'boolean', 'Active', {}),
     ]),
-    ('x_incentive_designation_history', 'Incentive Designation History', [
+    ('x_incentive_designation_history', 'Incentive Designation & Team History', [
         ('x_name', 'char', 'Name', {
             'compute': 'c_history_name.py', 'store': True,
-            'depends': 'x_employee_id.name,x_designation_id.x_name,x_date_from'}),
+            'depends': 'x_employee_id.name,x_designation_id.x_name,x_branch_id.x_name,x_date_from'}),
         ('x_employee_id', 'many2one', 'Employee', {
             'relation': 'hr.employee', 'required': True, 'ondelete': 'cascade',
             'tracking': 10}),
         ('x_designation_id', 'many2one', 'Designation', {
             'relation': 'x_incentive_designation', 'required': True,
             'ondelete': 'restrict', 'tracking': 20}),
+        ('x_branch_id', 'many2one', 'Sales Branch', {
+            'relation': 'x_incentive_branch', 'ondelete': 'restrict', 'tracking': 25,
+            'help': 'Team = Sales Branch + Business Type. Empty = same as the row '
+                    'before it (filled in automatically).'}),
+        ('x_business_type', 'selection', 'Business Type', {
+            'selection': SEL_BTYPE, 'tracking': 26}),
         ('x_date_from', 'date', 'From', {'required': True, 'tracking': 30}),
         ('x_date_to', 'date', 'To', {
             'tracking': 40,

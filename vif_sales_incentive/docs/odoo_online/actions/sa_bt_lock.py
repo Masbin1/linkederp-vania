@@ -18,11 +18,26 @@ for rec in records:
         while month <= period.x_rule_id.x_date_to:
             months += 1
             month = month + dateutil.relativedelta.relativedelta(months=1)
-    for target in Target.search(scope + [('x_target_type', '=', 'incentive')]):
+    # Target rows of THIS team: one per team for somebody who moved team in the
+    # month (rows from before team history have no branch target yet).
+    team_rows = Target.search([
+        ('x_period_id', '=', period.id), ('x_target_type', '=', 'incentive'),
+        '|', ('x_branch_target_id', '=', rec.id),
+        '&', ('x_branch_target_id', '=', False),
+        '&', ('x_branch_id', '=', rec.x_branch_id.id),
+        ('x_business_type', '=', rec.x_business_type)])
+    for target in team_rows:
         payout = Payout.search([
             ('x_period_id', '=', period.id),
             ('x_employee_id', '=', target.x_employee_id.id)], limit=1)
-        shortfall = max(target.x_amount - (payout.x_net_sales if payout else 0.0), 0.0)
+        # The payout's net sales cover every team the person worked in, so the
+        # shortfall is taken on the total target and split by this row's share.
+        all_rows = Target.search([
+            ('x_period_id', '=', period.id), ('x_target_type', '=', 'incentive'),
+            ('x_employee_id', '=', target.x_employee_id.id)])
+        total_target = sum(all_rows.mapped('x_amount'))
+        shortfall_total = max(total_target - (payout.x_net_sales if payout else 0.0), 0.0)
+        shortfall = (shortfall_total * target.x_amount / total_target) if total_target else 0.0
         target.write({
             'x_shortfall_amount': shortfall,
             'x_months_remaining': months,

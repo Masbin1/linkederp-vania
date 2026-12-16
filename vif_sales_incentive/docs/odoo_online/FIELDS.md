@@ -52,7 +52,7 @@ Urutan di bawah = urutan pembuatan. Many2one hanya bisa menunjuk model yang suda
 | 8 | `x_branch_incentive_eligible` | Branch Incentive Eligible | Boolean (Checkbox) | **Compute** `compute/c_employee_branch_eligible.py`, Depends `x_incentive_designation_id`, Stored, editable (Readonly OFF) |
 | 9 | `x_individual_incentive_eligible` | Individual Incentive Eligible | Boolean (Checkbox) | **Compute** `compute/c_employee_individual_eligible.py`, Depends `x_incentive_designation_id`, Stored, editable (Readonly OFF) |
 
-## 4. `x_incentive_designation_history` -- Incentive Designation History (model baru)
+## 4. `x_incentive_designation_history` -- Incentive Designation & Team History (model baru)
 
 **Chatter:** di form Model, centang **Has Mail Thread** (tidak bisa dimatikan lagi). Field dengan *Tracking* diisi di **Enable Ordered Tracking**.
 
@@ -60,12 +60,14 @@ Urutan di bawah = urutan pembuatan. Many2one hanya bisa menunjuk model yang suda
 
 | # | Field Name | Label | Type | Detail |
 |---|---|---|---|---|
-| 1 | `x_name` | Name | Char (Text) | **Compute** `compute/c_history_name.py`, Depends `x_employee_id.name,x_designation_id.x_name,x_date_from`, Stored |
+| 1 | `x_name` | Name | Char (Text) | **Compute** `compute/c_history_name.py`, Depends `x_employee_id.name,x_designation_id.x_name,x_branch_id.x_name,x_date_from`, Stored |
 | 2 | `x_employee_id` | Employee | Many2one | Model: `hr.employee`; On Delete: Cascade; Required; Tracking: 10 |
 | 3 | `x_designation_id` | Designation | Many2one | Model: `x_incentive_designation`; On Delete: Restrict; Required; Tracking: 20 |
-| 4 | `x_date_from` | From | Date | Required; Tracking: 30 |
-| 5 | `x_date_to` | To | Date | Tracking: 40; Help: Empty = still in this designation. Filled in automatically when a later designation is entered for the same employee. |
-| 6 | `x_note` | Note | Char (Text) |  |
+| 4 | `x_branch_id` | Sales Branch | Many2one | Model: `x_incentive_branch`; On Delete: Restrict; Tracking: 25; Help: Team = Sales Branch + Business Type. Empty = same as the row before it (filled in automatically). |
+| 5 | `x_business_type` | Business Type | Selection | Nilai: `b2b`=B2B, `b2c`=B2C; Tracking: 26 |
+| 6 | `x_date_from` | From | Date | Required; Tracking: 30 |
+| 7 | `x_date_to` | To | Date | Tracking: 40; Help: Empty = still in this designation. Filled in automatically when a later designation is entered for the same employee. |
+| 8 | `x_note` | Note | Char (Text) |  |
 
 ## 5. `account.move` (model standar -- tambah field)
 
@@ -161,22 +163,23 @@ Urutan di bawah = urutan pembuatan. Many2one hanya bisa menunjuk model yang suda
 | 1 | `x_name` | Name | Char (Text) | **Compute** `compute/c_target_name.py`, Depends `x_employee_id.name,x_target_type,x_period_id.x_name`, Stored |
 | 2 | `x_period_id` | Period | Many2one | Model: `x_incentive_period`; On Delete: Restrict; Required; Tracking: 10 |
 | 3 | `x_employee_id` | Employee | Many2one | Model: `hr.employee`; On Delete: Restrict; Required; Tracking: 20 |
-| 4 | `x_branch_id` | Branch | Many2one | Model: `x_incentive_branch`; On Delete: Set Null; Related: `x_employee_id.x_incentive_branch_id` (Stored) |
-| 5 | `x_business_type` | Business Type | Selection | Related: `x_employee_id.x_incentive_business_type` (Stored) |
-| 6 | `x_designation_id` | Designation | Many2one | Model: `x_incentive_designation`; On Delete: Set Null; Related: `x_employee_id.x_incentive_designation_id` (Stored) |
-| 7 | `x_company_id` | Company | Many2one | Model: `res.company`; On Delete: Set Null; Related: `x_period_id.x_company_id` (Stored) |
-| 8 | `x_currency_id` | Currency | Many2one | Model: `res.currency`; On Delete: Set Null; Related: `x_company_id.currency_id` |
-| 9 | `x_target_type` | Bucket | Selection | Nilai: `incentive`=Incentive-Based, `bonus`=Bonus-Based; Required; Tracking: 30 |
-| 10 | `x_amount` | Amount | Monetary | Required; Currency field: `x_currency_id`; Tracking: 40 |
-| 11 | `x_source` | Source | Selection | Nilai: `manual`=Manual Input, `rf_cascade`=Rolling Forecast Cascade, `redistribution`=Vacancy Redistribution, `proration`=New Hire Proration; Tracking: 50 |
-| 12 | `x_fte_used` | FTE Used | Float (Decimal) | Readonly |
-| 13 | `x_date_effective_start` | Effective Start | Date |  |
-| 14 | `x_date_effective_end` | Effective End | Date |  |
-| 15 | `x_proration_ratio` | Proration | Float (Decimal) |  |
-| 16 | `x_shortfall_amount` | Shortfall | Monetary | Readonly; Currency field: `x_currency_id` |
-| 17 | `x_carry_forward_amount` | Carry-Forward / Month | Monetary | Readonly; Currency field: `x_currency_id` |
-| 18 | `x_months_remaining` | Months Remaining | Integer | Readonly |
-| 19 | `x_note` | Note | Char (Text) |  |
+| 4 | `x_branch_target_id` | Branch Target | Many2one | Model: `x_incentive_branch_target`; On Delete: Set Null; Help: The team (branch + business type) this target row belongs to. Somebody who moved team in the month has one row per team. |
+| 5 | `x_branch_id` | Branch | Many2one | Model: `x_incentive_branch`; On Delete: Set Null; Related: `x_employee_id.x_incentive_branch_id` (Stored) |
+| 6 | `x_business_type` | Business Type | Selection | Related: `x_employee_id.x_incentive_business_type` (Stored) |
+| 7 | `x_designation_id` | Designation | Many2one | Model: `x_incentive_designation`; On Delete: Set Null; Related: `x_employee_id.x_incentive_designation_id` (Stored) |
+| 8 | `x_company_id` | Company | Many2one | Model: `res.company`; On Delete: Set Null; Related: `x_period_id.x_company_id` (Stored) |
+| 9 | `x_currency_id` | Currency | Many2one | Model: `res.currency`; On Delete: Set Null; Related: `x_company_id.currency_id` |
+| 10 | `x_target_type` | Bucket | Selection | Nilai: `incentive`=Incentive-Based, `bonus`=Bonus-Based; Required; Tracking: 30 |
+| 11 | `x_amount` | Amount | Monetary | Required; Currency field: `x_currency_id`; Tracking: 40 |
+| 12 | `x_source` | Source | Selection | Nilai: `manual`=Manual Input, `rf_cascade`=Rolling Forecast Cascade, `redistribution`=Vacancy Redistribution, `proration`=New Hire Proration; Tracking: 50 |
+| 13 | `x_fte_used` | FTE Used | Float (Decimal) | Readonly |
+| 14 | `x_date_effective_start` | Effective Start | Date |  |
+| 15 | `x_date_effective_end` | Effective End | Date |  |
+| 16 | `x_proration_ratio` | Proration | Float (Decimal) |  |
+| 17 | `x_shortfall_amount` | Shortfall | Monetary | Readonly; Currency field: `x_currency_id` |
+| 18 | `x_carry_forward_amount` | Carry-Forward / Month | Monetary | Readonly; Currency field: `x_currency_id` |
+| 19 | `x_months_remaining` | Months Remaining | Integer | Readonly |
+| 20 | `x_note` | Note | Char (Text) |  |
 
 ## 12. `x_incentive_target_movement` -- Incentive Target Movement (model baru)
 
@@ -215,8 +218,8 @@ Urutan di bawah = urutan pembuatan. Many2one hanya bisa menunjuk model yang suda
 | 8 | `x_project_id` | Project | Many2one | Model: `project.project`; On Delete: Set Null; Indexed |
 | 9 | `x_split_role` | Credit Role | Selection | Nilai: `pm`=Project Manager, `sp2`=Salesperson 2, `sp3`=Salesperson 3, `salesperson`=Salesperson / Cashier |
 | 10 | `x_split_share` | Share | Float (Decimal) |  |
-| 11 | `x_branch_id` | Branch | Many2one | Model: `x_incentive_branch`; On Delete: Set Null; Related: `x_employee_id.x_incentive_branch_id` (Stored) |
-| 12 | `x_business_type` | Business Type | Selection | Related: `x_employee_id.x_incentive_business_type` (Stored) |
+| 11 | `x_branch_id` | Branch | Many2one | Model: `x_incentive_branch`; On Delete: Set Null; Indexed; Help: Team on the invoice date, filled by Calculate (not the current team). |
+| 12 | `x_business_type` | Business Type | Selection | Nilai: `b2b`=B2B, `b2c`=B2C; Indexed |
 | 13 | `x_partner_id` | Customer | Many2one | Model: `res.partner`; On Delete: Set Null |
 | 14 | `x_product_id` | Product | Many2one | Model: `product.product`; On Delete: Set Null |
 | 15 | `x_company_id` | Company | Many2one | Model: `res.company`; On Delete: Set Null |
@@ -257,8 +260,8 @@ Urutan di bawah = urutan pembuatan. Many2one hanya bisa menunjuk model yang suda
 | 3 | `x_employee_id` | Employee | Many2one | Model: `hr.employee`; On Delete: Restrict; Required |
 | 4 | `x_user_id` | User | Many2one | Model: `res.users`; On Delete: Set Null; Related: `x_employee_id.user_id` (Stored) |
 | 5 | `x_manager_id` | Manager | Many2one | Model: `hr.employee`; On Delete: Set Null; Related: `x_employee_id.parent_id` (Stored); Tracking: 10 |
-| 6 | `x_branch_id` | Branch | Many2one | Model: `x_incentive_branch`; On Delete: Set Null; Related: `x_employee_id.x_incentive_branch_id` (Stored) |
-| 7 | `x_business_type` | Business Type | Selection | Related: `x_employee_id.x_incentive_business_type` (Stored) |
+| 6 | `x_branch_id` | Branch | Many2one | Model: `x_incentive_branch`; On Delete: Set Null; Indexed; Help: Team at the end of the period, filled by Calculate. |
+| 7 | `x_business_type` | Business Type | Selection | Nilai: `b2b`=B2B, `b2c`=B2C; Indexed |
 | 8 | `x_company_id` | Company | Many2one | Model: `res.company`; On Delete: Set Null; Related: `x_period_id.x_company_id` (Stored) |
 | 9 | `x_currency_id` | Currency | Many2one | Model: `res.currency`; On Delete: Set Null; Related: `x_company_id.currency_id` |
 | 10 | `x_target_incentive` | Target Incentive | Monetary | Currency field: `x_currency_id` |

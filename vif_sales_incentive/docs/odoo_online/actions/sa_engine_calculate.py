@@ -26,6 +26,7 @@ Tx = env['x_incentive_transaction']
 Payout = env['x_incentive_payout']
 Tier = env['x_incentive_rule_tier']
 Employee = env['hr.employee']
+Hist = env['x_incentive_designation_history']
 
 period = record
 if not period:
@@ -241,10 +242,11 @@ def net_alloc(t):
 
 
 def target_amount(emp, ttype):
-    row = Target.search([
+    """Target of the month: one row per team the employee worked in, added up."""
+    rows = Target.search([
         ('x_employee_id', '=', emp.id), ('x_period_id', '=', period.id),
-        ('x_target_type', '=', ttype)], limit=1)
-    return row.x_amount if row else 0.0
+        ('x_target_type', '=', ttype)])
+    return sum(rows.mapped('x_amount'))
 
 
 def is_active_on(emp, d):
@@ -257,26 +259,119 @@ def is_active_on(emp, d):
     return True
 
 
-def fte_avg(emp, d_from, d_to, fte_field):
-    """Average FTE over the days emp works inside [d_from, d_to], read from the
-    designation history (fte_field = 'x_fte_individual' or 'x_fte_branch').
-    A promotion / demotion inside the window weighs each part at its own FTE.
-    No history, or no working day in the window: the current designation."""
-    cur = 0.0
-    if emp.x_incentive_designation_id:
-        cur = emp.x_incentive_designation_id[fte_field]
+def team_segments(emp, d_from, d_to):
+    """[(branch, btype, start, end, designation)]: one entry per history row,
+    clipped to the days emp works inside [d_from, d_to]. No history: the
+    current team and designation over the working window."""
     start = max(emp.x_incentive_date_start or d_from, d_from)
     end = min(emp.x_incentive_date_end or d_to, d_to)
+    res = []
+    if end < start:
+        return res
     hist = emp.x_incentive_history_ids
-    if end < start or not hist:
-        return cur
-    total = 0.0
+    if not hist:
+        res.append((emp.x_incentive_branch_id, emp.x_incentive_business_type,
+                    start, end, emp.x_incentive_designation_id))
+        return res
     for h in hist:
         s = max(h.x_date_from, start)
         e = min(h.x_date_to or end, end)
         if e >= s:
-            total += h.x_designation_id[fte_field] * ((e - s).days + 1)
-    return total / ((end - start).days + 1)
+            res.append((h.x_branch_id or emp.x_incentive_branch_id,
+                        h.x_business_type or emp.x_incentive_business_type,
+                        s, e, h.x_designation_id))
+    return res
+
+
+def team_stats(emp, branch, btype, d_from, d_to, fte_field):
+    """(days, average FTE, first day, last day) emp spends in team (branch,
+    btype) inside [d_from, d_to]. branch / btype False = any team."""
+    days = 0
+    total = 0.0
+    first = False
+    last = False
+    for seg in team_segments(emp, d_from, d_to):
+        if branch and seg[0] != branch:
+            continue
+        if btype and seg[1] != btype:
+            continue
+        n = (seg[3] - seg[2]).days + 1
+        days += n
+        if seg[4]:
+            total += seg[4][fte_field] * n
+        if not first or seg[2] < first:
+            first = seg[2]
+        if not last or seg[3] > last:
+            last = seg[3]
+    if not days:
+        return (0, 0.0, False, False)
+    return (days, total / days, first, last)
+
+
+def history_gap_days(emp, d_from, d_to):
+    """Working days inside [d_from, d_to] that no history row covers."""
+    start = max(emp.x_incentive_date_start or d_from, d_from)
+    end = min(emp.x_incentive_date_end or d_to, d_to)
+    hist = emp.x_incentive_history_ids
+    if end < start or not hist:
+        return 0
+    covered = 0
+    for h in hist:
+        s = max(h.x_date_from, start)
+        e = min(h.x_date_to or end, end)
+        if e >= s:
+            covered += (e - s).days + 1
+    return ((end - start).days + 1) - covered
+
+
+def team_on(emp, d):
+    """(branch, btype) emp belongs to on date d. No history row for that day:
+    the current team."""
+    for h in emp.x_incentive_history_ids:
+        if h.x_date_from <= d and (not h.x_date_to or h.x_date_to >= d):
+            return (h.x_branch_id or emp.x_incentive_branch_id,
+                    h.x_business_type or emp.x_incentive_business_type)
+    return (emp.x_incentive_branch_id, emp.x_incentive_business_type)
+
+
+def emp_teams(emp, d_from, d_to):
+    """[(branch id, btype)] of every team emp works in inside [d_from, d_to]."""
+    res = []
+    for seg in team_segments(emp, d_from, d_to):
+        key = (seg[0].id, seg[1])
+        if key not in res:
+            res.append(key)
+    return res
+
+
+def primary_team(emp):
+    """(branch, btype) emp ends the period in (the current team if none)."""
+    segs = team_segments(emp, period.x_date_start, period.x_date_end)
+    if segs:
+        return (segs[-1][0], segs[-1][1])
+    return (emp.x_incentive_branch_id, emp.x_incentive_business_type)
+
+
+def team_candidates(branch, btype):
+    """Employees with a history row in this team during the period, plus those
+    without history whose current team it is."""
+    rows = Hist.search([
+        ('x_branch_id', '=', branch.id), ('x_business_type', '=', btype),
+        ('x_date_from', '<=', period.x_date_end),
+        '|', ('x_date_to', '=', False), ('x_date_to', '>=', period.x_date_start)])
+    emps = rows.mapped('x_employee_id')
+    emps |= Employee.search([
+        ('x_incentive_branch_id', '=', branch.id),
+        ('x_incentive_business_type', '=', btype),
+        ('x_incentive_history_ids', '=', False)])
+    blank = Hist.search([
+        ('x_branch_id', '=', False),
+        ('x_date_from', '<=', period.x_date_end),
+        '|', ('x_date_to', '=', False), ('x_date_to', '>=', period.x_date_start)])
+    for e in blank.mapped('x_employee_id'):
+        if e.x_incentive_branch_id == branch and e.x_incentive_business_type == btype:
+            emps |= e
+    return emps
 
 
 def bt_for_employee(emp):
@@ -286,6 +381,17 @@ def bt_for_employee(emp):
         ('x_period_id', '=', period.id),
         ('x_branch_id', '=', emp.x_incentive_branch_id.id),
         ('x_business_type', '=', emp.x_incentive_business_type)], limit=1)
+
+
+def bts_for_employee(emp):
+    """Every Branch Target of this period whose team emp works in."""
+    res = BranchTarget
+    for key in emp_teams(emp, period.x_date_start, period.x_date_end):
+        res |= BranchTarget.search([
+            ('x_period_id', '=', period.id),
+            ('x_branch_id', '=', key[0]),
+            ('x_business_type', '=', key[1])], limit=1)
+    return res
 
 
 # --- Computation Log helpers: every figure lists the documents it came from
@@ -379,8 +485,10 @@ def get_payout(emp):
     row = Payout.search([
         ('x_period_id', '=', period.id), ('x_employee_id', '=', emp.id)], limit=1)
     if not row:
+        pt = primary_team(emp)
         row = Payout.create({
             'x_period_id': period.id, 'x_employee_id': emp.id,
+            'x_branch_id': pt[0].id or False, 'x_business_type': pt[1] or False,
             'x_name': '%s - %s' % (emp.name, period.x_name)})
     return row
 
@@ -399,16 +507,23 @@ if not rule:
     raise UserError('Period %s has no Rule Version.' % period.x_name)
 company = period.x_company_id or env.company
 max_discount = rule.x_max_discount
+# Transaction / Payout "Branch" and "Business Type" must be plain fields
+# filled by this engine (the team on the invoice date). While they are still
+# "related" to the employee, writing them would overwrite the employee's team.
+if Tx._fields['x_branch_id'].related or Payout._fields['x_branch_id'].related:
+    raise UserError('Incentive Transaction and Incentive Payout: the fields Branch and '
+                    'Business Type must be changed from Related to normal stored '
+                    'fields first (README section 16.3).')
 
 if only_payout:
     # Recompute button (module: incentive.payout.action_recompute)
     if only_payout.x_is_frozen:
         raise UserError('Payout for %s in %s is frozen -- the accounting period is '
                         'closed.' % (only_payout.x_employee_id.name, period.x_name))
-    rbt = bt_for_employee(only_payout.x_employee_id)
-    if rbt and is_closed(rbt):
-        raise UserError('Branch target %s is %s -- reset it to draft before '
-                        'recomputing.' % (rbt.x_name, rbt.x_state))
+    for rbt in bts_for_employee(only_payout.x_employee_id):
+        if is_closed(rbt):
+            raise UserError('Branch target %s is %s -- reset it to draft before '
+                            'recomputing.' % (rbt.x_name, rbt.x_state))
     check_bts = BranchTarget
 elif only_bt:
     if only_bt.x_state == 'locked' or period.x_state in ('approved', 'locked'):
@@ -417,6 +532,17 @@ elif only_bt:
         raise UserError('Branch target %s is approved. Reset it to draft to '
                         'recalculate.' % only_bt.x_name)
     check_bts = only_bt
+    # Somebody who moved team this month has a branch payout from each team:
+    # calculating one team alone would drop the other half.
+    movers = []
+    for e in team_candidates(only_bt.x_branch_id, only_bt.x_business_type):
+        if len(emp_teams(e, period.x_date_start, period.x_date_end)) > 1:
+            movers.append(e.name)
+    if movers:
+        raise UserError(
+            'Moved team during %s: %s.\n\nTheir branch payout adds up every team they '
+            'worked in, so calculate the whole period from the Incentive Period '
+            '(not one branch).' % (period.x_name, ', '.join(movers)))
 else:
     check_bts = period.x_branch_target_ids.filtered(lambda b: not is_closed(b))
 
@@ -452,7 +578,10 @@ if not only_payout:
         for item in line_split(line):
             emp = item[0]
             share = item[1]
+            tm = team_on(emp, move.invoice_date)
             vals = {
+                'x_branch_id': tm[0].id or False,
+                'x_business_type': tm[1] or False,
                 'x_name': '%s / %s' % (move.name or '-', line.product_id.display_name or '-'),
                 'x_source_type': 'invoice',
                 'x_move_line_id': line.id,
@@ -561,6 +690,7 @@ if not only_payout:
         if not emp or not emp.x_incentive_branch_id:
             continue
         order_date = order.date_order.date() if order.date_order else period.x_date_start
+        tm = team_on(emp, order_date)
         for pl in order.lines:
             if not pl.product_id:
                 continue
@@ -568,6 +698,8 @@ if not only_payout:
             # negative (Odoo 19 stores +740,000 for qty -5): sign from the qty.
             is_return = pl.qty < 0
             vals = {
+                'x_branch_id': tm[0].id or False,
+                'x_business_type': tm[1] or False,
                 'x_name': '%s / %s' % (order.pos_reference or order.name,
                                        pl.product_id.display_name),
                 'x_source_type': 'pos',
@@ -643,7 +775,7 @@ if not only_payout:
             scopes.add((bt.x_branch_id.id, bt.x_business_type))
         credited = credited.filtered(
             lambda e: not (e.x_incentive_branch_id and e.x_incentive_business_type)
-            or (e.x_incentive_branch_id.id, e.x_incentive_business_type) in scopes)
+            or bool(set(emp_teams(e, period.x_date_start, period.x_date_end)) & scopes))
     # Nobody earns in a month they did not work: sales credited to someone who
     # joins after (or left before) this period are simply not paid -- no error.
     credited = credited.filtered(
@@ -671,24 +803,32 @@ if not only_payout:
 # ---------------------------------------------------------------------
 # 4. Individual payout (SQ1 tier -> SQ2 eligible -> SQ3 paid)
 # ---------------------------------------------------------------------
-tgt_domain = [('x_period_id', '=', period.id)]
-if only_bt:
-    tgt_domain += [('x_branch_id', '=', only_bt.x_branch_id.id),
-                   ('x_business_type', '=', only_bt.x_business_type)]
 touched = Payout
 logged = {}
 if only_payout:
     run_emps = only_payout.x_employee_id
 else:
-    run_emps = Target.search(tgt_domain).mapped('x_employee_id')
+    run_emps = Target.search([('x_period_id', '=', period.id)]).mapped('x_employee_id')
+    if only_bt:
+        in_team = Employee
+        for e in run_emps:
+            if (only_bt.x_branch_id.id, only_bt.x_business_type) in emp_teams(
+                    e, period.x_date_start, period.x_date_end):
+                in_team |= e
+        run_emps = in_team
 for emp in run_emps:
-    bt = only_bt or bt_for_employee(emp)
+    emp_bts = bts_for_employee(emp)
     # A team is in the period only through its Branch Target: a B2C target
     # left in a B2B-only month is not paid.
-    if not bt and not only_payout:
+    if not emp_bts and not only_payout:
         continue
-    if bt and is_closed(bt) and not only_bt:
+    closed_bts = emp_bts.filtered(lambda b: is_closed(b))
+    if closed_bts and not only_bt:
         continue
+    if closed_bts and only_bt:
+        raise UserError('%s also works in %s, which is %s. Reset it to draft before '
+                        'recalculating.' % (emp.name, closed_bts[0].x_name,
+                                            closed_bts[0].x_state))
     payout = get_payout(emp)
     touched |= payout
     if payout.x_is_frozen:
@@ -891,7 +1031,10 @@ for emp in run_emps:
         L.append('[8] BRANCH PAYOUT tidak dihitung ulang oleh Recompute (tetap %s).' % fmt(payout.x_branch_payout))
     logged[payout.id] = True
 
+    pt = primary_team(emp)
     payout.write({
+        'x_branch_id': pt[0].id or False,
+        'x_business_type': pt[1] or False,
         'x_target_incentive': t_inc,
         'x_target_bonus': t_bon,
         'x_gross_sales': gross,
@@ -916,22 +1059,28 @@ for emp in run_emps:
 # ---------------------------------------------------------------------
 # 5. Branch payout: pool = team's payout_current, split by branch FTE,
 #    x branch tier rate. Global members (e.g. Pak Kenny) join every branch.
-#    Branch FTE = average over the period from the designation history, so a
-#    promotion / demotion in mid-month weighs each part at its own FTE.
+#    Branch FTE = average over the period from the Designation & Team History,
+#    so a promotion in mid-month weighs each part at its own FTE.
+#    Somebody who moved team in the month is in BOTH pools: FTE weight and the
+#    share of their Payout Current that enters each pool follow the days spent
+#    in that team; their branch payouts are added up on their payout.
 if not only_payout:
     # ---------------------------------------------------------------------
     global_members = Employee.search([
         ('x_is_global_branch_member', '=', True),
         ('x_incentive_designation_id', '!=', False)])
     global_accum = {}
+    member_accum = {}
     for bt in (only_bt or period.x_branch_target_ids):
         if is_closed(bt) and not only_bt:
             continue
         branch = bt.x_branch_id
-        team = Employee.search([
-            ('x_incentive_branch_id', '=', branch.id),
-            ('x_incentive_business_type', '=', bt.x_business_type)]).filtered(
-            lambda e: e.x_branch_incentive_eligible and is_active_on(e, period.x_date_start))
+        team = Employee
+        for e in team_candidates(branch, bt.x_business_type):
+            if (e.x_branch_incentive_eligible and is_active_on(e, period.x_date_start)
+                    and team_stats(e, branch, bt.x_business_type, period.x_date_start,
+                                   period.x_date_end, 'x_fte_branch')[0]):
+                team |= e
         btx = Tx.search([
             ('x_branch_id', '=', branch.id),
             ('x_business_type', '=', bt.x_business_type),
@@ -946,27 +1095,38 @@ if not only_payout:
         b_tier = get_tier(rule, b_ach, False)
         b_rate = tier_rate(b_tier)
 
+        # (payout, employee, FTE weight in this pool, is global member,
+        #  share of the employee's Payout Current that enters this pool)
         team_data = []
         for e in team:
             p = get_payout(e)
             touched |= p
             if p.x_is_frozen:
                 continue
-            team_data.append((p, e, fte_avg(e, period.x_date_start, period.x_date_end, 'x_fte_branch'), False))
+            ts = team_stats(e, branch, bt.x_business_type, period.x_date_start,
+                            period.x_date_end, 'x_fte_branch')
+            worked = team_stats(e, False, False, period.x_date_start,
+                                period.x_date_end, 'x_fte_branch')[0]
+            ratio = (ts[0] / worked) if worked else 1.0
+            team_data.append((p, e, ts[1] * ratio, False, ratio))
         for e in global_members:
-            if e in team or not fte_avg(e, period.x_date_start, period.x_date_end, 'x_fte_branch'):
+            if e in team:
+                continue
+            gs = team_stats(e, False, False, period.x_date_start,
+                            period.x_date_end, 'x_fte_branch')
+            if not gs[1]:
                 continue
             p = get_payout(e)
             touched |= p
             if p.x_is_frozen:
                 continue
-            team_data.append((p, e, fte_avg(e, period.x_date_start, period.x_date_end, 'x_fte_branch'), True))
+            team_data.append((p, e, gs[1], True, 1.0))
             if e.id not in global_accum:
                 global_accum[e.id] = [p, 0.0, []]
         if not team_data:
             continue
 
-        pool = sum([d[0].x_payout_current for d in team_data])
+        pool = sum([d[0].x_payout_current * d[4] for d in team_data])
         total_fte = sum([d[2] for d in team_data])
         # Computation Log: where the branch figures come from
         by_emp = {}
@@ -985,10 +1145,13 @@ if not only_payout:
         B.append('    Achievement cabang = %s / %s = %s -> %s, rate %s' % (
             fmt(b_net), fmt(bt.x_amount_total), pct(b_ach), b_tier.x_name if b_tier else 'Tier 0', rpct(b_rate)))
         B.append('    Tim yang ikut (aktif pada %s) dan Payout Current-nya:' % dstr(period.x_date_start))
-        B.append('    (FTE = rata-rata tertimbang hari kerja di %s, dari Designation History)' % period.x_name)
+        B.append('    (FTE = rata-rata tertimbang hari kerja di team ini, dari Designation & Team History)')
         for d in team_data:
-            B.append('      %-34s FTE %5s  %18s%s' % (d[1].name[:34], num(d[2]), fmt(d[0].x_payout_current),
-                                                  '  (Global Branch Member)' if d[3] else ''))
+            B.append('      %-34s FTE %5s  %18s%s%s' % (
+                d[1].name[:34], num(d[2]), fmt(d[0].x_payout_current * d[4]),
+                '  (Global Branch Member)' if d[3] else '',
+                ('  (%s%% dari Payout Current %s: pindah team)' % (
+                    num(d[4] * 100, 1), fmt(d[0].x_payout_current))) if d[4] < 1.0 else ''))
         B.append('    Pool = jumlah Payout Current tim = %s    Total FTE = %s' % (fmt(pool), num(total_fte)))
         for d in team_data:
             share = (d[2] / total_fte) if total_fte else 0.0
@@ -1005,10 +1168,14 @@ if not only_payout:
                 global_accum[d[1].id][1] += bp
                 global_accum[d[1].id][2] += B + [formula]
             else:
-                base_log = d[0].x_computation_log if logged.get(d[0].id) else (
-                    'Tidak ada target individual di %s -- hanya branch payout.' % period.x_name)
-                d[0].write({'x_computation_log': base_log + '\n' + '\n'.join(B + [formula])})
-                d[0].write({
+                # one write per person after the loop: a person who moved team
+                # has a pool in each team, and the payouts are added up
+                if d[1].id not in member_accum:
+                    member_accum[d[1].id] = [d[0], 0.0, [], False]
+                macc = member_accum[d[1].id]
+                macc[1] += bp
+                macc[2] += B + [formula]
+                macc[3] = {
                     'x_branch_target': bt.x_amount_total,
                     'x_branch_net_sales': b_net,
                     'x_branch_achievement_pct': b_ach,
@@ -1020,8 +1187,15 @@ if not only_payout:
                     'x_branch_pool': pool,
                     'x_branch_fte': d[2],
                     'x_branch_fte_share': share,
-                    'x_branch_payout': bp,
-                })
+                }
+    for key in member_accum:
+        m = member_accum[key]
+        base_log = m[0].x_computation_log if logged.get(m[0].id) else (
+            'Tidak ada target individual di %s -- hanya branch payout.' % period.x_name)
+        m[0].write({'x_computation_log': base_log + '\n' + '\n'.join(m[2])})
+        vals = m[3]
+        vals['x_branch_payout'] = m[1]
+        m[0].write(vals)
     for key in global_accum:
         g = global_accum[key]
         g_log = ['Global Branch Member: ikut branch payout di setiap cabang.'] + g[2]

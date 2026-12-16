@@ -1,6 +1,6 @@
-# Panduan Pengguna: Riwayat Jabatan (Promosi dan Demosi di Tengah Bulan)
+# Panduan Pengguna: Riwayat Jabatan dan Team (Promosi, Demosi, dan Pindah Team di Tengah Bulan)
 
-Dokumen ini menjelaskan cara mencatat perubahan jabatan karyawan sales di Odoo Online, dan bagaimana perubahan itu memengaruhi perhitungan insentif. Panduan pemasangan teknis ada di [README.md](README.md) bagian 15.
+Dokumen ini menjelaskan cara mencatat perubahan jabatan dan perpindahan team karyawan sales di Odoo Online, dan bagaimana perubahan itu memengaruhi perhitungan insentif. Panduan pemasangan teknis ada di [README.md](README.md) bagian 15 (jabatan) dan 16 (team).
 
 ---
 
@@ -180,3 +180,65 @@ Belum ditangani oleh fitur ini. Hubungi tim implementasi.
 
 **Mengapa flag eligible tidak mengikuti riwayat?**
 Flag Branch Incentive Eligible dan Individual Incentive Eligible di Employee masih mengikuti jabatan saat ini. Hal ini hanya relevan bila jabatan lama dan baru berbeda status eligible-nya.
+
+---
+
+## 9. Pindah Team (Cabang atau Tipe Bisnis)
+
+Riwayat yang sama mencatat **team** karyawan (Sales Branch + Business Type). Contoh: Januari sampai Maret di Jakarta, April sampai Juni di Bandung.
+
+### 9.1 Mencatat perpindahan
+
+1. Buka Employees, pilih karyawan, tab **Sales Incentive**, bagian **Designation & Team History**.
+2. Klik **Add a line** dan isi:
+
+   | Kolom | Isi |
+   |---|---|
+   | Designation | Jabatan di team baru (pilih jabatan yang sama bila tidak berubah) |
+   | Sales Branch | Cabang baru (mis. Bandung) |
+   | Business Type | Tipe bisnis. Kosongkan bila sama dengan sebelumnya. |
+   | From | Hari pertama di team baru (mis. 16-04-2026) |
+   | To | Kosongkan |
+
+3. Simpan. Baris team lama ditutup otomatis (To = 15-04-2026).
+
+Jika Sales Branch atau Business Type dikosongkan, sistem menyalinnya dari baris sebelumnya. Setelah karyawan punya riwayat, field Sales Branch dan Business Type di form Employee menjadi hanya-baca. Gunakan riwayat untuk mengubahnya.
+
+Perpindahan juga bisa digabung dengan promosi di baris yang sama (jabatan dan team baru sekaligus), atau dicatat sebagai baris terpisah dengan tanggal berbeda.
+
+### 9.2 Pengaruh ke perhitungan
+
+| Komponen | Perlakuan di bulan perpindahan |
+|---|---|
+| Target individu | Satu baris target per team (kolom Branch Target di daftar target). Besar tiap baris = target cabang x FTE / total FTE x hari di team itu / hari periode. Target karyawan di payout adalah jumlah semua baris. |
+| Achievement dan tier | Satu per karyawan. Penjualan dari semua team digabung dan dibandingkan dengan total target. |
+| Penjualan per cabang | Tiap transaksi dicatat ke team karyawan pada **tanggal invoice**. Net sales cabang hanya menghitung transaksi yang dibuat saat karyawan berada di cabang itu. |
+| Bonus pool | Hari karyawan yang pindah dari suatu team dihitung sebagai kursi kosong di team itu, sama seperti karyawan yang resign. Bonus dibagikan ke karyawan team itu yang bekerja penuh sebulan. |
+| Branch payout | Karyawan masuk pool kedua cabang. Bobot FTE dan kontribusi Payout Current ke pool dibagi menurut hari di tiap cabang. Branch payout dari kedua cabang dijumlahkan. |
+| Carry-forward | Hanya ditambahkan di team tempat karyawan berada pada hari terakhir periode. |
+
+### 9.3 Urutan kerja di bulan perpindahan
+
+1. Pastikan riwayat karyawan lengkap tanpa celah.
+2. Jalankan **Cascade Branch Target** untuk **kedua** team (cabang lama dan baru). Karyawan muncul di kedua preview dengan proration masing-masing.
+3. Jalankan **Calculate** dari **Incentive Period**. Calculate dari satu Branch Target ditolak selama ada karyawan yang pindah team di periode itu.
+
+Jika cascade hanya dijalankan untuk satu team, Re-cascade Reason di Branch Target team lainnya berisi "No target yet for: [nama]" dan Calculate diblokir.
+
+### 9.4 Koreksi
+
+Aturan koreksi sama dengan bagian 6. Tambahan untuk perpindahan:
+
+| Kasus | Tindakan |
+|---|---|
+| Tanggal pindah salah | Ubah From baris team baru dan To baris team lama (urutan di 6.1). Jalankan Cascade untuk kedua team lagi (Overwrite Existing dicentang). |
+| Karyawan ternyata tidak pindah | Hapus baris team baru, kosongkan To baris team lama, lalu Cascade ulang kedua team. Baris target team baru otomatis dinolkan. |
+| Salah pilih cabang | Ubah Sales Branch pada baris riwayat, lalu Cascade ulang kedua team. |
+
+Perubahan yang jatuh di periode approved atau locked ditolak, sama seperti perubahan jabatan.
+
+### 9.5 Yang perlu diketahui
+
+- Paruh bulan di team baru sebelum karyawan tiba tidak dibagikan sebagai bonus, karena bonus hanya berasal dari kursi yang kosong akibat keluar atau resign.
+- Payout karyawan yang pindah tercatat di team akhir periode.
+- Pindah team belum diuji di Odoo. Gunakan database duplikat lebih dulu.

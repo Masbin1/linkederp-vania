@@ -6,6 +6,11 @@
 # logs a movement for every bonus redistribution, and stamps each branch
 # target's carry-forward (kept apart from the base so re-running the
 # cascade never compounds it).
+#
+# One target row per (period, employee, bucket, BRANCH TARGET): somebody who
+# moved team mid-month gets one row for each team (its share of the days);
+# payout adds them up. A row from before team history existed (no branch
+# target yet) is adopted by the first team that applies for that person.
 # =====================================================================
 wiz = record
 period = wiz.x_period_id
@@ -42,11 +47,20 @@ for line in wiz.x_line_ids:
             'x_source': spec[2],
             'x_fte_used': line.x_fte,
             'x_proration_ratio': line.x_proration,
+            'x_branch_target_id': line.x_branch_target_id.id,
         }
         existing = Target.search([
             ('x_period_id', '=', period.id),
             ('x_employee_id', '=', line.x_employee_id.id),
-            ('x_target_type', '=', ttype)], limit=1)
+            ('x_target_type', '=', ttype),
+            ('x_branch_target_id', '=', line.x_branch_target_id.id)], limit=1)
+        if not existing:
+            # a row made before team history existed: adopt it
+            existing = Target.search([
+                ('x_period_id', '=', period.id),
+                ('x_employee_id', '=', line.x_employee_id.id),
+                ('x_target_type', '=', ttype),
+                ('x_branch_target_id', '=', False)], limit=1)
         if existing:
             if wiz.x_overwrite_existing:
                 existing.write(vals)
@@ -68,6 +82,20 @@ for line in wiz.x_line_ids:
                 'x_date_effective': period.x_date_start,
                 'x_note': 'Vacancy redistribution from FTE cascade.',
             })
+
+# People who left this team (moved away / dates changed) keep an old row for
+# it: zero it so it neither pays nor reads as out of date.
+if wiz.x_overwrite_existing:
+    in_lines = {}
+    for line in wiz.x_line_ids:
+        in_lines[(line.x_branch_target_id.id, line.x_employee_id.id)] = True
+    for bt in bts:
+        for row in Target.search([
+                ('x_period_id', '=', period.id),
+                ('x_branch_target_id', '=', bt.id),
+                ('x_source', 'in', ('rf_cascade', 'redistribution'))]):
+            if (bt.id, row.x_employee_id.id) not in in_lines:
+                row.write({'x_amount': 0.0, 'x_fte_used': 0.0, 'x_proration_ratio': 0.0})
 
 for bt in bts:
     bt.write({'x_carry_forward_amount': sum(wiz.x_line_ids.filtered(

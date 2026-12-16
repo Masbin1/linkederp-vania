@@ -514,3 +514,88 @@ Setiap perubahan tercatat di chatter baris riwayat (nilai lama, nilai baru, peng
 4. Field `Effective FTE` di form Branch (tampilan "hari ini") memakai jabatan saat ini, bukan rata-rata periode.
 5. Skema pindah cabang atau pindah tipe bisnis di tengah bulan tidak ditangani oleh perubahan ini.
 6. Modul Python `vif_sales_incentive` (di luar folder `docs/odoo_online`) belum diubah.
+
+---
+
+## 16. Pindah Team di Tengah Bulan (Riwayat Team)
+
+Riwayat jabatan (bagian 15) diperluas menjadi **Designation & Team History**. Satu baris mencatat jabatan **dan** team (Sales Branch + Business Type) yang dipegang karyawan pada rentang tanggal tertentu. Contoh: Januari sampai Maret di Jakarta, April sampai Juni di Bandung.
+
+Keputusan desain yang dipakai:
+
+| Hal | Perlakuan |
+|---|---|
+| Target dan payout individu di bulan perpindahan | Satu payout per karyawan per bulan. Target = jumlah porsi tiap team (proporsi hari di team itu). Penjualan dari semua team digabung dalam satu achievement dan satu tier. |
+| Pengertian team | Cabang + tipe bisnis (B2B/B2C), sama dengan kunci Branch Target. |
+| Branch payout di bulan perpindahan | Karyawan masuk pool kedua cabang. Bobot FTE di tiap pool = rata-rata FTE di team itu x proporsi hari di team itu. Kontribusi Payout Current-nya ke tiap pool juga dibagi menurut hari. Branch payout dari kedua team dijumlahkan di payout karyawan. |
+
+### 16.1 Yang berubah
+
+| Jenis | Perubahan |
+|---|---|
+| Model `x_incentive_designation_history` | Field baru `x_branch_id` (Sales Branch) dan `x_business_type`. Label model menjadi "Incentive Designation & Team History". |
+| Model `x_incentive_target` | Field baru `x_branch_target_id` (Branch Target). Satu baris target per team untuk karyawan yang pindah team. |
+| Model `x_incentive_transaction` dan `x_incentive_payout` | `x_branch_id` dan `x_business_type` berubah dari field *Related* menjadi field biasa yang diisi Calculate (team pada tanggal invoice untuk transaksi, team di akhir periode untuk payout). Lihat 16.3. |
+| `automations/au_check_designation_history.py` | Mengisi team kosong dari baris sebelumnya, membuat baris awal dengan team karyawan saat ini, menyalin team yang berlaku hari ini ke Employee. |
+| `automations/au_check_target.py` | Kunci unik: periode + karyawan + bucket + Branch Target. |
+| `actions/sa_cascade_preview.py` | Populasi, FTE, dan proration dihitung per team dari riwayat. Karyawan yang keluar atau masuk team diperlakukan seperti resign atau karyawan baru untuk team itu. Carry-forward hanya di team tempat karyawan berada pada hari terakhir periode. |
+| `actions/sa_cascade_apply.py` | Satu baris target per (karyawan, bucket, Branch Target). Baris lama tanpa Branch Target diambil alih oleh team yang pertama menjalankan Apply. Baris karyawan yang sudah tidak di team itu dinolkan. |
+| `compute/c_branch_target_recascade.py` | Mendeteksi perubahan hari di team, perpindahan team, dan celah riwayat. |
+| `actions/sa_engine_calculate.py` | Target dijumlahkan per karyawan. Transaksi dan payout diberi team yang benar. Branch payout seperti di tabel di atas. Calculate satu Branch Target ditolak bila ada karyawan yang pindah team di periode itu (jalankan Calculate periode). |
+| `actions/sa_bt_lock.py` | Shortfall dihitung dari total target karyawan lalu dibagi menurut porsi baris team. |
+| `actions/sa_history_backfill.py`, `actions/sa_history_sync_current.py` | Ikut mengisi dan menyalin team. |
+| Views | Kolom Sales Branch dan Business Type di riwayat dan di form Employee. Sales Branch dan Business Type di Employee menjadi hanya-baca setelah karyawan punya riwayat. Kolom Branch Target di daftar target. |
+
+### 16.2 Langkah pemasangan (urutan)
+
+1. **Database duplikat dulu.** Jangan langsung di produksi.
+2. Tambahkan field baru di model riwayat: `x_branch_id` (Many2one ke `x_incentive_branch`, On Delete Restrict, Tracking) dan `x_business_type` (Selection: `b2b` = B2B, `b2c` = B2C, Tracking). Perbarui compute `x_name` (`compute/c_history_name.py`, depends tambah `x_branch_id.x_name`).
+3. Tambahkan field `x_branch_target_id` (Many2one ke `x_incentive_branch_target`, On Delete Set Null) di model `x_incentive_target`.
+4. Ubah field `x_branch_id` dan `x_business_type` di Transaction dan Payout (lihat 16.3).
+5. Perbarui kode: Automation `VIF: Check Designation History` dan `VIF: Check Target`; Server Action `VIF: Cascade Preview`, `VIF: Cascade Apply`, `VIF: Engine Calculate`, `VIF: Branch Target Lock`, `VIF: Backfill Designation History`, `VIF: Sync Current Designation`; compute `x_recascade_reason`.
+6. Perbarui view: Employee, daftar riwayat, daftar target.
+7. Jalankan **VIF: Backfill Designation History** sekali lagi. Baris riwayat yang sudah ada akan diisi team karyawan saat ini.
+8. Jalankan Calculate ulang untuk periode yang masih terbuka dan periksa hasilnya sebelum dipakai.
+
+### 16.3 Mengubah field Transaction dan Payout menjadi field biasa
+
+Selama masih berupa field *Related* ke Employee, field ini ikut berubah setiap kali team karyawan berubah: transaksi Jakarta bulan lalu akan tampak sebagai Bandung. Selain itu menulis nilainya akan menimpa team di Employee. Karena itu Calculate berhenti dengan pesan error bila field ini belum diubah.
+
+Di Settings > Technical > Database Structure > Fields, untuk model `x_incentive_transaction` dan `x_incentive_payout`, buka field `x_branch_id` dan `x_business_type`:
+
+1. Kosongkan kolom **Related Field**.
+2. Pertahankan **Stored** dan **Readonly** dimatikan.
+3. Simpan.
+
+Nilai yang sudah tersimpan di database tetap ada. Nilai baru diisi oleh Calculate. Baris pada periode yang sudah ditutup tidak dihitung ulang, jadi tetap berisi team yang tersimpan saat itu.
+
+Langkah ini belum diuji di Odoo Online. Uji di database duplikat. Jika Odoo menolak mengubah field Related menjadi field biasa, hubungi tim implementasi sebelum menghapus field, karena menghapusnya menghilangkan nilai historis.
+
+### 16.4 Cara memasukkan perpindahan team
+
+1. Buka Employee > tab **Sales Incentive** > **Designation & Team History**.
+2. Tambah baris: jabatan, **Sales Branch**, **Business Type**, dan **From** (tanggal pertama di team baru). Kosongkan **To**.
+3. Sales Branch atau Business Type yang dikosongkan disalin dari baris sebelumnya. Jabatan wajib diisi (pilih jabatan yang sama bila tidak berubah).
+4. Baris team lama ditutup otomatis (To = From baru - 1 hari).
+5. Jalankan Cascade untuk kedua team, lalu Calculate periode.
+
+### 16.5 Contoh hitungan (April 2026, 30 hari)
+
+Karyawan A di Jakarta sampai 15 April dan di Bandung mulai 16 April. Jabatan Team (FTE 1,0) di kedua team. Target cabang Jakarta dan Bandung masing-masing Rp100.000.000. Jakarta: A dan B (B penuh sebulan). Bandung: A dan C (C penuh sebulan).
+
+| Team | Karyawan | Hari | Proration | Base |
+|---|---|---|---|---|
+| Jakarta | A | 15 | 0,5 | 25.000.000 |
+| Jakarta | B | 30 | 1,0 | 50.000.000 dan bonus 25.000.000 |
+| Bandung | A | 15 | 0,5 | 25.000.000 |
+| Bandung | C | 30 | 1,0 | 50.000.000 |
+
+Target individu A di April = 25.000.000 (Jakarta) + 25.000.000 (Bandung) = 50.000.000. Bonus Jakarta berasal dari porsi kursi A yang kosong sejak A keluar. Sisa kursi di Bandung sebelum A tiba (paruh pertama) tidak dibagikan, sesuai aturan karyawan baru yang berlaku saat ini (bonus pool hanya dari kursi yang kosong karena keluar).
+
+### 16.6 Batasan
+
+1. Kolom Branch dan Business Type di **Target** masih mengikuti team karyawan saat ini (tidak diubah). Team sebenarnya dari tiap baris target ada di kolom **Branch Target**.
+2. Payout seorang yang pindah team tercatat di team **akhir periode** (kolom Branch di Payout). Lock dan Approve Branch Target team lama tidak membekukan payout itu. Payout dibekukan saat Branch Target team akhir periode di-Lock.
+3. Calculate satu Branch Target ditolak bila ada karyawan yang pindah team di periode itu. Gunakan Calculate di Incentive Period.
+4. Kode di folder `docs/odoo_online` saja. Modul Python `vif_sales_incentive` tidak diubah.
+5. Pindah team di tengah bulan belum diuji di Odoo. Yang sudah diuji adalah perhitungan di `test_designation_history.py` (helper riwayat dan Cascade Preview terhadap lingkungan tiruan).
