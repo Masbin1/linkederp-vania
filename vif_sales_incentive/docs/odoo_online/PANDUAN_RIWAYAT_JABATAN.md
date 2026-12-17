@@ -214,14 +214,14 @@ Perpindahan juga bisa digabung dengan promosi di baris yang sama (jabatan dan te
 | Achievement dan tier | Satu per karyawan. Penjualan dari semua team digabung dan dibandingkan dengan total target. |
 | Penjualan per cabang | Tiap transaksi dicatat ke team karyawan pada **tanggal invoice**. Net sales cabang hanya menghitung transaksi yang dibuat saat karyawan berada di cabang itu. |
 | Bonus pool | Hari karyawan yang pindah dari suatu team dihitung sebagai kursi kosong di team itu, sama seperti karyawan yang resign. Bonus dibagikan ke karyawan team itu yang bekerja penuh sebulan. |
-| Branch payout | Karyawan masuk pool kedua cabang. Bobot FTE dan kontribusi Payout Current ke pool dibagi menurut hari di tiap cabang. Branch payout dari kedua cabang dijumlahkan. |
+| Branch payout | Karyawan masuk pool kedua cabang. Bobot FTE dan kontribusi Payout Current ke pool dibagi menurut hari di tiap cabang. Hasil tiap cabang tampil sebagai satu baris di form Payout (tab Branch > Branch Payout per Team). Branch Payout karyawan adalah jumlah barisnya. |
 | Carry-forward | Hanya ditambahkan di team tempat karyawan berada pada hari terakhir periode. |
 
 ### 9.3 Urutan kerja di bulan perpindahan
 
 1. Pastikan riwayat karyawan lengkap tanpa celah.
 2. Jalankan **Cascade Branch Target** untuk **kedua** team (cabang lama dan baru). Karyawan muncul di kedua preview dengan proration masing-masing.
-3. Jalankan **Calculate** dari **Incentive Period**. Calculate dari satu Branch Target ditolak selama ada karyawan yang pindah team di periode itu.
+3. Jalankan **Calculate**, baik dari **Incentive Period** (semua team sekaligus) maupun dari tiap **Branch Target**. Calculate dari satu Branch Target hanya memperbarui bagian team itu di baris Branch Payout per Team. Bagian team lain tetap, dan total Branch Payout karyawan adalah jumlah semua bagian. Agar totalnya lengkap, hitung kedua team.
 
 Jika cascade hanya dijalankan untuk satu team, Re-cascade Reason di Branch Target team lainnya berisi "No target yet for: [nama]" dan Calculate diblokir.
 

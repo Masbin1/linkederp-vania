@@ -302,7 +302,29 @@ Urutan di bawah = urutan pembuatan. Many2one hanya bisa menunjuk model yang suda
 | 45 | `x_is_frozen` | Frozen | Boolean (Checkbox) | Readonly |
 | 46 | `x_computation_log` | Computation Log | Text (Multiline) | Readonly |
 
-## 15. `x_incentive_cascade` -- Cascade Branch Target (model baru)
+## 15. `x_incentive_payout_branch` -- Incentive Branch Payout per Team (model baru)
+
+**Order** (di form Model, isi SETELAH semua field model ini dibuat): `x_payout_id, x_branch_target_id`
+
+| # | Field Name | Label | Type | Detail |
+|---|---|---|---|---|
+| 1 | `x_payout_id` | Payout | Many2one | Model: `x_incentive_payout`; On Delete: Cascade; Required; Indexed |
+| 2 | `x_branch_target_id` | Branch Target | Many2one | Model: `x_incentive_branch_target`; On Delete: Cascade; Required; Indexed |
+| 3 | `x_branch_id` | Branch | Many2one | Model: `x_incentive_branch`; On Delete: Set Null; Related: `x_branch_target_id.x_branch_id` |
+| 4 | `x_business_type` | Business Type | Selection | Related: `x_branch_target_id.x_business_type` |
+| 5 | `x_currency_id` | Currency | Many2one | Model: `res.currency`; On Delete: Set Null; Related: `x_payout_id.x_currency_id` |
+| 6 | `x_branch_target` | Branch Target | Monetary | Currency field: `x_currency_id` |
+| 7 | `x_net_sales` | Branch Net Sales | Monetary | Currency field: `x_currency_id` |
+| 8 | `x_achievement_pct` | Branch Achievement | Float (Decimal) |  |
+| 9 | `x_tier_id` | Branch Tier | Many2one | Model: `x_incentive_rule_tier`; On Delete: Set Null |
+| 10 | `x_payout_rate` | Branch Payout Rate | Float (Decimal) |  |
+| 11 | `x_pool` | Branch Pool | Monetary | Currency field: `x_currency_id` |
+| 12 | `x_fte` | FTE Weight | Float (Decimal) |  |
+| 13 | `x_fte_share` | FTE Share | Float (Decimal) |  |
+| 14 | `x_amount` | Branch Payout | Monetary | Currency field: `x_currency_id` |
+| 15 | `x_log` | Computation Log | Text (Multiline) |  |
+
+## 16. `x_incentive_cascade` -- Cascade Branch Target (model baru)
 
 **Order** (di form Model, isi SETELAH semua field model ini dibuat): `create_date desc`
 
@@ -318,7 +340,7 @@ Urutan di bawah = urutan pembuatan. Many2one hanya bisa menunjuk model yang suda
 | 8 | `x_currency_id` | Currency | Many2one | Model: `res.currency`; On Delete: Set Null; Related: `x_period_id.x_company_id.currency_id` |
 | 9 | `x_carry_forward_total` | Carry-Forward Total | Monetary | Readonly; Currency field: `x_currency_id` |
 
-## 16. `x_incentive_cascade_line` -- Cascade Preview Line (model baru)
+## 17. `x_incentive_cascade_line` -- Cascade Preview Line (model baru)
 
 | # | Field Name | Label | Type | Detail |
 |---|---|---|---|---|
@@ -335,7 +357,7 @@ Urutan di bawah = urutan pembuatan. Many2one hanya bisa menunjuk model yang suda
 | 11 | `x_incentive_amount` | Total Incentive | Monetary | Currency field: `x_currency_id` |
 | 12 | `x_bonus_amount` | Bonus | Monetary | Currency field: `x_currency_id` |
 
-## 17. `x_incentive_refund` -- Refund Incentive Transaction (model baru)
+## 18. `x_incentive_refund` -- Refund Incentive Transaction (model baru)
 
 **Order** (di form Model, isi SETELAH semua field model ini dibuat): `create_date desc`
 
@@ -352,7 +374,7 @@ Urutan di bawah = urutan pembuatan. Many2one hanya bisa menunjuk model yang suda
 | 9 | `x_refund_amount` | Refund Amount | Monetary | Required; Currency field: `x_currency_id` |
 | 10 | `x_refund_move_id` | Credit Note | Many2one | Model: `account.move`; On Delete: Set Null; Readonly |
 
-## 18. `x_incentive_refund_policy` -- Incentive Refund Policy (model baru)
+## 19. `x_incentive_refund_policy` -- Incentive Refund Policy (model baru)
 
 **Order** (di form Model, isi SETELAH semua field model ini dibuat): `x_sequence, id`
 
@@ -396,6 +418,7 @@ Buat berurutan dari atas: field Compute di bawah membaca One2many di atasnya.
 | `account.move` | `x_incentive_transaction_ids` | Incentive Transactions | One2many | Model: `x_incentive_transaction`; Field relasi: `x_move_id` |
 | `pos.order` | `x_incentive_transaction_ids` | Incentive Transactions | One2many | Model: `x_incentive_transaction`; Field relasi: `x_pos_order_id` |
 | `hr.employee` | `x_incentive_payout_ids` | Incentive Payouts | One2many | Model: `x_incentive_payout`; Field relasi: `x_employee_id` |
+| `x_incentive_payout` | `x_branch_line_ids` | Branch Payout per Team | One2many | Model: `x_incentive_payout_branch`; Field relasi: `x_payout_id` |
 | `hr.employee` | `x_incentive_history_ids` | Designation History | One2many | Model: `x_incentive_designation_history`; Field relasi: `x_employee_id` |
 
 ## Default Value

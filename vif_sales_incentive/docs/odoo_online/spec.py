@@ -407,6 +407,31 @@ MODELS = [
                     'when a later designation is entered for the same employee.'}),
         ('x_note', 'char', 'Note', {}),
     ]),
+    ('x_incentive_payout_branch', 'Incentive Branch Payout per Team', [
+        ('x_payout_id', 'many2one', 'Payout', {
+            'relation': 'x_incentive_payout', 'required': True, 'ondelete': 'cascade',
+            'index': True}),
+        ('x_branch_target_id', 'many2one', 'Branch Target', {
+            'relation': 'x_incentive_branch_target', 'required': True,
+            'ondelete': 'cascade', 'index': True}),
+        ('x_branch_id', 'many2one', 'Branch', {
+            'relation': 'x_incentive_branch',
+            'related': 'x_branch_target_id.x_branch_id'}),
+        ('x_business_type', 'selection', 'Business Type', {
+            'selection': SEL_BTYPE, 'related': 'x_branch_target_id.x_business_type'}),
+        ('x_currency_id', 'many2one', 'Currency', {
+            'relation': 'res.currency', 'related': 'x_payout_id.x_currency_id'}),
+        ('x_branch_target', 'monetary', 'Branch Target', {}),
+        ('x_net_sales', 'monetary', 'Branch Net Sales', {}),
+        ('x_achievement_pct', 'float', 'Branch Achievement', {}),
+        ('x_tier_id', 'many2one', 'Branch Tier', {'relation': 'x_incentive_rule_tier'}),
+        ('x_payout_rate', 'float', 'Branch Payout Rate', {}),
+        ('x_pool', 'monetary', 'Branch Pool', {}),
+        ('x_fte', 'float', 'FTE Weight', {}),
+        ('x_fte_share', 'float', 'FTE Share', {}),
+        ('x_amount', 'monetary', 'Branch Payout', {}),
+        ('x_log', 'text', 'Computation Log', {}),
+    ]),
 ]
 
 # Fields added to STANDARD models. hr.employee must come before the models
@@ -510,6 +535,8 @@ EXTRA_FIELDS = [
      {'relation': 'x_incentive_transaction', 'relation_field': 'x_pos_order_id'}),
     ('hr.employee', 'x_incentive_payout_ids', 'one2many', 'Incentive Payouts',
      {'relation': 'x_incentive_payout', 'relation_field': 'x_employee_id'}),
+    ('x_incentive_payout', 'x_branch_line_ids', 'one2many', 'Branch Payout per Team',
+     {'relation': 'x_incentive_payout_branch', 'relation_field': 'x_payout_id'}),
     ('hr.employee', 'x_incentive_history_ids', 'one2many', 'Designation History',
      {'relation': 'x_incentive_designation_history',
       'relation_field': 'x_employee_id'}),
@@ -543,6 +570,7 @@ MODEL_ORDER = {
     'x_incentive_refund': 'create_date desc',
     'x_incentive_refund_policy': 'x_sequence, id',
     'x_incentive_designation_history': 'x_employee_id, x_date_from',
+    'x_incentive_payout_branch': 'x_payout_id, x_branch_target_id',
 }
 
 # Creation order: masters, then the employee fields every later model relates
@@ -554,7 +582,8 @@ BUILD_ORDER = [
     'x_incentive_rule', 'x_incentive_rule_tier', 'x_incentive_period',
     'x_incentive_branch_target', 'x_incentive_target',
     'x_incentive_target_movement', 'x_incentive_transaction',
-    'x_incentive_payout', 'x_incentive_cascade', 'x_incentive_cascade_line',
+    'x_incentive_payout', 'x_incentive_payout_branch',
+    'x_incentive_cascade', 'x_incentive_cascade_line',
     'x_incentive_refund', 'x_incentive_refund_policy',
 ]
 
@@ -739,6 +768,7 @@ READ_MODELS = [
     'x_incentive_period', 'x_incentive_rule', 'x_incentive_rule_tier',
     'x_incentive_target', 'x_incentive_target_movement', 'x_incentive_refund_policy',
     'x_incentive_transaction', 'x_incentive_payout', 'x_incentive_designation_history',
+    'x_incentive_payout_branch',
 ]
 # (rule name, model, group, domain)
 RECORD_RULES = [
@@ -762,4 +792,17 @@ RECORD_RULES = [
     ('Designation history: subordinates', 'x_incentive_designation_history', 'VIF Incentive / Manager',
      "['|', ('x_employee_id.user_id', '=', user.id), ('x_employee_id', 'child_of', user.employee_id.id)]"),
     ('Designation history: all', 'x_incentive_designation_history', 'VIF Incentive / Administrator', "[(1, '=', 1)]"),
+    ('Branch payout line: own', 'x_incentive_payout_branch', 'VIF Incentive / Salesperson',
+     "[('x_payout_id.x_employee_id.user_id', '=', user.id)]"),
+    ('Branch payout line: subordinates', 'x_incentive_payout_branch', 'VIF Incentive / Manager',
+     "['|', ('x_payout_id.x_employee_id.user_id', '=', user.id), ('x_payout_id.x_employee_id', 'child_of', user.employee_id.id)]"),
+    ('Branch payout line: all', 'x_incentive_payout_branch', 'VIF Incentive / Administrator', "[(1, '=', 1)]"),
+    # Read only (the Salesperson group has read access on this model). The
+    # second clause lets somebody who moved team read the Branch Targets of the
+    # teams in their history; branch and business type are matched separately.
+    ('Salesperson (cabang + BT sendiri)', 'x_incentive_branch_target', 'VIF Incentive / Salesperson',
+     "['|', '&', ('x_branch_id', '=', user.employee_id.x_incentive_branch_id.id), "
+     "('x_business_type', '=', user.employee_id.x_incentive_business_type), "
+     "'&', ('x_branch_id', 'in', user.employee_id.x_incentive_history_ids.x_branch_id.ids), "
+     "('x_business_type', 'in', user.employee_id.x_incentive_history_ids.mapped('x_business_type'))]"),
 ]

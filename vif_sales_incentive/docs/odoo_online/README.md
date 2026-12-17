@@ -541,7 +541,8 @@ Keputusan desain yang dipakai:
 | `actions/sa_cascade_preview.py` | Populasi, FTE, dan proration dihitung per team dari riwayat. Karyawan yang keluar atau masuk team diperlakukan seperti resign atau karyawan baru untuk team itu. Carry-forward hanya di team tempat karyawan berada pada hari terakhir periode. |
 | `actions/sa_cascade_apply.py` | Satu baris target per (karyawan, bucket, Branch Target). Baris lama tanpa Branch Target diambil alih oleh team yang pertama menjalankan Apply. Baris karyawan yang sudah tidak di team itu dinolkan. |
 | `compute/c_branch_target_recascade.py` | Mendeteksi perubahan hari di team, perpindahan team, dan celah riwayat. |
-| `actions/sa_engine_calculate.py` | Target dijumlahkan per karyawan. Transaksi dan payout diberi team yang benar. Branch payout seperti di tabel di atas. Calculate satu Branch Target ditolak bila ada karyawan yang pindah team di periode itu (jalankan Calculate periode). |
+| Model baru `x_incentive_payout_branch` ("Incentive Branch Payout per Team") | Satu baris per (payout, Branch Target): pool, bobot FTE, share, achievement dan tier cabang, branch payout, dan log hitungan bagian itu. Ditampilkan di tab Branch pada form Payout. Field `x_branch_line_ids` (One2many) ditambahkan di Payout. |
+| `actions/sa_engine_calculate.py` | Target dijumlahkan per karyawan. Transaksi dan payout diberi team yang benar. Branch payout dihitung per team dan disimpan sebagai baris di atas. Branch Payout di payout = jumlah semua barisnya. Calculate satu Branch Target hanya memperbarui baris team itu, baris team lain tetap. |
 | `actions/sa_bt_lock.py` | Shortfall dihitung dari total target karyawan lalu dibagi menurut porsi baris team. |
 | `actions/sa_history_backfill.py`, `actions/sa_history_sync_current.py` | Ikut mengisi dan menyalin team. |
 | Views | Kolom Sales Branch dan Business Type di riwayat dan di form Employee. Sales Branch dan Business Type di Employee menjadi hanya-baca setelah karyawan punya riwayat. Kolom Branch Target di daftar target. |
@@ -554,8 +555,13 @@ Keputusan desain yang dipakai:
 4. Ubah field `x_branch_id` dan `x_business_type` di Transaction dan Payout (lihat 16.3).
 5. Perbarui kode: Automation `VIF: Check Designation History` dan `VIF: Check Target`; Server Action `VIF: Cascade Preview`, `VIF: Cascade Apply`, `VIF: Engine Calculate`, `VIF: Branch Target Lock`, `VIF: Backfill Designation History`, `VIF: Sync Current Designation`; compute `x_recascade_reason`.
 6. Perbarui view: Employee, daftar riwayat, daftar target.
+6a. Buat model `x_incentive_payout_branch` dan field One2many `x_branch_line_ids` di Payout (lihat [FIELDS.md](FIELDS.md)), lengkap dengan Access Rights dan Record Rules (README bagian 10 dan `spec.py`), lalu tambahkan daftar barisnya di form Payout (`views/payout_form.xml`).
 7. Jalankan **VIF: Backfill Designation History** sekali lagi. Baris riwayat yang sudah ada akan diisi team karyawan saat ini.
 8. Jalankan Calculate ulang untuk periode yang masih terbuka dan periksa hasilnya sebelum dipakai.
+
+### 16.2a Record Rule Branch Target untuk Salesperson
+
+Jika di database sudah ada rule "Salesperson (cabang + BT sendiri)" pada model Incentive Branch Target yang hanya mengizinkan cabang dan tipe bisnis karyawan **saat ini**, ubah domainnya. Tanpa itu, Salesperson yang pernah pindah team mendapat Access Error saat membuka target atau payout yang menunjuk ke Branch Target team lamanya. Domain baru ada di `spec.py` (`RECORD_RULES`, baris terakhir).
 
 ### 16.3 Mengubah field Transaction dan Payout menjadi field biasa
 
@@ -596,6 +602,6 @@ Target individu A di April = 25.000.000 (Jakarta) + 25.000.000 (Bandung) = 50.00
 
 1. Kolom Branch dan Business Type di **Target** masih mengikuti team karyawan saat ini (tidak diubah). Team sebenarnya dari tiap baris target ada di kolom **Branch Target**.
 2. Payout seorang yang pindah team tercatat di team **akhir periode** (kolom Branch di Payout). Lock dan Approve Branch Target team lama tidak membekukan payout itu. Payout dibekukan saat Branch Target team akhir periode di-Lock.
-3. Calculate satu Branch Target ditolak bila ada karyawan yang pindah team di periode itu. Gunakan Calculate di Incentive Period.
+3. Karyawan yang pindah team punya satu baris di "Branch Payout per Team" untuk tiap team. Calculate satu Branch Target memperbarui baris team itu saja, jadi Calculate kedua team (atau Calculate periode) diperlukan agar jumlahnya lengkap. Selama team lain belum dihitung, Branch Payout karyawan itu baru berisi bagian team yang sudah dihitung.
 4. Kode di folder `docs/odoo_online` saja. Modul Python `vif_sales_incentive` tidak diubah.
-5. Pindah team di tengah bulan belum diuji di Odoo. Yang sudah diuji adalah perhitungan di `test_designation_history.py` (helper riwayat dan Cascade Preview terhadap lingkungan tiruan).
+5. Pindah team di tengah bulan belum diuji di Odoo. Yang sudah diuji offline: `test_designation_history.py` (helper riwayat dan Cascade Preview) dan `test_branch_payout.py` (blok branch payout, termasuk Calculate per cabang bergantian) terhadap lingkungan tiruan.

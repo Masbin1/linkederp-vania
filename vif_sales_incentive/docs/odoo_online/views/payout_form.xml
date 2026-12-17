@@ -92,6 +92,23 @@
                         <field name="x_branch_payout"/>
                     </group>
                 </group>
+                <separator string="Branch Payout per Team (one line per team worked in; Branch Payout above is their sum)"/>
+                <field name="x_branch_line_ids" nolabel="1" readonly="1">
+                    <list>
+                        <field name="x_branch_id"/>
+                        <field name="x_business_type"/>
+                        <field name="x_branch_target"/>
+                        <field name="x_net_sales"/>
+                        <field name="x_achievement_pct" widget="percentage"/>
+                        <field name="x_tier_id"/>
+                        <field name="x_payout_rate" digits="[16,4]" widget="percentage"/>
+                        <field name="x_pool"/>
+                        <field name="x_fte"/>
+                        <field name="x_fte_share" widget="percentage"/>
+                        <field name="x_amount" sum="Total"/>
+                        <field name="x_currency_id" column_invisible="1"/>
+                    </list>
+                </field>
             </page>
             <page string="Computation Log">
                 <field name="x_computation_log"/>

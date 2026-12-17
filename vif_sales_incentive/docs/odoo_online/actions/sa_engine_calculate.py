@@ -27,6 +27,7 @@ Payout = env['x_incentive_payout']
 Tier = env['x_incentive_rule_tier']
 Employee = env['hr.employee']
 Hist = env['x_incentive_designation_history']
+BLine = env['x_incentive_payout_branch']
 
 period = record
 if not period:
@@ -532,17 +533,6 @@ elif only_bt:
         raise UserError('Branch target %s is approved. Reset it to draft to '
                         'recalculate.' % only_bt.x_name)
     check_bts = only_bt
-    # Somebody who moved team this month has a branch payout from each team:
-    # calculating one team alone would drop the other half.
-    movers = []
-    for e in team_candidates(only_bt.x_branch_id, only_bt.x_business_type):
-        if len(emp_teams(e, period.x_date_start, period.x_date_end)) > 1:
-            movers.append(e.name)
-    if movers:
-        raise UserError(
-            'Moved team during %s: %s.\n\nTheir branch payout adds up every team they '
-            'worked in, so calculate the whole period from the Incentive Period '
-            '(not one branch).' % (period.x_name, ', '.join(movers)))
 else:
     check_bts = period.x_branch_target_ids.filtered(lambda b: not is_closed(b))
 
@@ -1063,14 +1053,15 @@ for emp in run_emps:
 #    so a promotion in mid-month weighs each part at its own FTE.
 #    Somebody who moved team in the month is in BOTH pools: FTE weight and the
 #    share of their Payout Current that enters each pool follow the days spent
-#    in that team; their branch payouts are added up on their payout.
+#    in that team. One line per (payout, team) is kept in "Branch Payout per
+#    Team", so calculating one team never drops the other team's part; the
+#    payout's Branch Payout is the sum of its lines.
 if not only_payout:
     # ---------------------------------------------------------------------
     global_members = Employee.search([
         ('x_is_global_branch_member', '=', True),
         ('x_incentive_designation_id', '!=', False)])
-    global_accum = {}
-    member_accum = {}
+    branch_touch = {}     # employee id -> [payout, is global member]
     for bt in (only_bt or period.x_branch_target_ids):
         if is_closed(bt) and not only_bt:
             continue
@@ -1121,8 +1112,14 @@ if not only_payout:
             if p.x_is_frozen:
                 continue
             team_data.append((p, e, gs[1], True, 1.0))
-            if e.id not in global_accum:
-                global_accum[e.id] = [p, 0.0, []]
+        # lines of this team for people who are no longer in it
+        in_pool = Payout
+        for d in team_data:
+            in_pool |= d[0]
+        for old in BLine.search([('x_branch_target_id', '=', bt.id)]):
+            if old.x_payout_id not in in_pool and not old.x_payout_id.x_is_frozen:
+                branch_touch[old.x_payout_id.x_employee_id.id] = [old.x_payout_id, False]
+                old.unlink()
         if not team_data:
             continue
 
@@ -1164,43 +1161,70 @@ if not only_payout:
                 bp = 0
             formula = '    Branch Payout = %s x %s / %s x %s = %s' % (
                 fmt(pool), num(d[2]), num(total_fte), rpct(b_rate), fmt(bp))
-            if d[3]:
-                global_accum[d[1].id][1] += bp
-                global_accum[d[1].id][2] += B + [formula]
+            line_vals = {
+                'x_payout_id': d[0].id,
+                'x_branch_target_id': bt.id,
+                'x_branch_target': bt.x_amount_total,
+                'x_net_sales': b_net,
+                'x_achievement_pct': b_ach,
+                'x_tier_id': b_tier.id or False,
+                'x_payout_rate': b_rate,
+                'x_pool': pool,
+                'x_fte': d[2],
+                'x_fte_share': share,
+                'x_amount': bp,
+                'x_log': '\n'.join(B + [formula]),
+            }
+            line = BLine.search([
+                ('x_payout_id', '=', d[0].id), ('x_branch_target_id', '=', bt.id)], limit=1)
+            if line:
+                line.write(line_vals)
             else:
-                # one write per person after the loop: a person who moved team
-                # has a pool in each team, and the payouts are added up
-                if d[1].id not in member_accum:
-                    member_accum[d[1].id] = [d[0], 0.0, [], False]
-                macc = member_accum[d[1].id]
-                macc[1] += bp
-                macc[2] += B + [formula]
-                macc[3] = {
-                    'x_branch_target': bt.x_amount_total,
-                    'x_branch_net_sales': b_net,
-                    'x_branch_achievement_pct': b_ach,
-                    'x_branch_tier_id': b_tier.id or False,
-                    'x_branch_tier_level': b_tier.x_level if b_tier else 0,
-                    'x_branch_payout_rate': b_rate,
-                    'x_branch_eligible': pool,
-                    'x_branch_paid': pool * share,
-                    'x_branch_pool': pool,
-                    'x_branch_fte': d[2],
-                    'x_branch_fte_share': share,
-                }
-    for key in member_accum:
-        m = member_accum[key]
-        base_log = m[0].x_computation_log if logged.get(m[0].id) else (
-            'Tidak ada target individual di %s -- hanya branch payout.' % period.x_name)
-        m[0].write({'x_computation_log': base_log + '\n' + '\n'.join(m[2])})
-        vals = m[3]
-        vals['x_branch_payout'] = m[1]
-        m[0].write(vals)
-    for key in global_accum:
-        g = global_accum[key]
-        g_log = ['Global Branch Member: ikut branch payout di setiap cabang.'] + g[2]
-        g_log += ['', '    Total Branch Payout semua cabang = %s' % fmt(g[1])]
-        g[0].write({'x_branch_payout': g[1], 'x_computation_log': '\n'.join(g_log)})
+                BLine.create(line_vals)
+            branch_touch[d[1].id] = [d[0], d[3]]
+
+    # One write per person: the payout shows the sum of its team lines, and the
+    # figures of the team it ends the period in.
+    for key in branch_touch:
+        bpay = branch_touch[key][0]
+        lines = BLine.search([('x_payout_id', '=', bpay.id)])
+        if not lines:
+            bpay.write({'x_branch_payout': 0.0})
+            continue
+        total = sum(lines.mapped('x_amount'))
+        pt = primary_team(bpay.x_employee_id)
+        main = lines[:1]
+        for l in lines:
+            if (l.x_branch_target_id.x_branch_id == pt[0]
+                    and l.x_branch_target_id.x_business_type == pt[1]):
+                main = l
+        if logged.get(bpay.id):
+            base_log = bpay.x_computation_log
+        elif branch_touch[key][1]:
+            base_log = 'Global Branch Member: ikut branch payout di setiap cabang.'
+        else:
+            base_log = 'Tidak ada target individual di %s -- hanya branch payout.' % period.x_name
+        parts = [base_log]
+        for l in lines:
+            parts.append(l.x_log or '')
+        if len(lines) > 1:
+            parts.append('')
+            parts.append('    Total Branch Payout semua team = %s' % fmt(total))
+        bpay.write({
+            'x_computation_log': '\n'.join(parts),
+            'x_branch_target': main.x_branch_target,
+            'x_branch_net_sales': main.x_net_sales,
+            'x_branch_achievement_pct': main.x_achievement_pct,
+            'x_branch_tier_id': main.x_tier_id.id or False,
+            'x_branch_tier_level': main.x_tier_id.x_level if main.x_tier_id else 0,
+            'x_branch_payout_rate': main.x_payout_rate,
+            'x_branch_eligible': main.x_pool,
+            'x_branch_paid': main.x_pool * main.x_fte_share,
+            'x_branch_pool': main.x_pool,
+            'x_branch_fte': main.x_fte,
+            'x_branch_fte_share': main.x_fte_share,
+            'x_branch_payout': total,
+        })
 
 # ---------------------------------------------------------------------
 # 6. Totals, then state
